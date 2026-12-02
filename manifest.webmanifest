@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "Passo — Allenamento personale",
+  "short_name": "Passo",
+  "description": "La tua scheda, i tuoi esercizi e il prossimo passo.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#10151B",
+  "theme_color": "#10151B",
+  "orientation": "portrait-primary",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

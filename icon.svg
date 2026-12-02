@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Passo">
+  <rect width="512" height="512" fill="#10151B"/>
+  <path fill="#B8F77B" fill-rule="evenodd" d="M148 124h134a94 94 0 0 1 0 188h-76v76h-58V124Zm58 54v80h64a40 40 0 0 0 0-80h-64Z"/>
+  <circle cx="351" cy="367" r="20" fill="#B8F77B"/>
+</svg>
