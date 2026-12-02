@@ -1,0 +1,16 @@
+{
+  "name": "passo-performance",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Allenamento personale per iPhone, progressioni spiegabili e sincronizzazione Supabase.",
+  "type": "module",
+  "engines": { "node": ">=24 <25" },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/dev.mjs --dist",
+    "test": "node --test tests/*.test.js",
+    "check": "node scripts/check.mjs",
+    "standalone": "node scripts/standalone.mjs"
+  }
+}
