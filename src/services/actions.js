@@ -30,7 +30,9 @@ export function bindActions(document, api) {
   }
   const click = event => handle(event, 'data-onclick');
   const change = event => handle(event, 'data-onchange');
+  const input = event => handle(event, 'data-oninput');
   document.addEventListener('click', click);
   document.addEventListener('change', change);
-  return () => { document.removeEventListener('click', click); document.removeEventListener('change', change); };
+  document.addEventListener('input', input);
+  return () => { document.removeEventListener('click', click); document.removeEventListener('change', change); document.removeEventListener('input', input); };
 }

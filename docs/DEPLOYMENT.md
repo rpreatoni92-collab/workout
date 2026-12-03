@@ -2,6 +2,8 @@
 
 Il frontend si pubblica come sito statico; Supabase è opzionale e gestisce account e documenti personali. Questo documento descrive operazioni da eseguire sul proprio repository e sul proprio progetto. Non sono stati creati servizi remoti o effettuati deploy durante la preparazione del pacchetto.
 
+**Per aggiornare il repository esistente `rpreatoni92-collab/workout` con Supabase già configurato, seguire [AGGIORNAMENTO.md](AGGIORNAMENTO.md).** La guida usa soltanto GitHub e Supabase dal browser: backup, nuova migrazione SQL, ZIP di aggiornamento, CI e pubblicazione manuale allo stesso URL. Le sezioni seguenti documentano anche la preparazione tecnica di nuove installazioni e l'alternativa con strumenti locali; non sono necessarie per completare quella procedura dal browser.
+
 ## 1. Preparare il repository
 
 Caricare **il contenuto** di `passo-app/` nella radice del repository GitHub: `package.json`, `src/`, `public/`, `scripts/`, `supabase/`, `docs/` e i workflow devono essere allo stesso livello previsto dai percorsi. Conservare il lockfile e i file di configurazione forniti. Usare `main` come branch predefinito, oppure aggiornare il filtro `push.branches` di `ci.yml` se si sceglie un nome diverso.
@@ -30,7 +32,7 @@ supabase db reset
 supabase test db
 ```
 
-`db reset` elimina i dati del database **locale** di sviluppo. Non serve per aggiornare il progetto ospitato. La suite contiene 86 asserzioni; nell'ambiente di preparazione non è stata eseguita, perché mancavano Docker, PostgreSQL e CLI Supabase. Attendere il risultato effettivo della job database in CI o eseguirla in un ambiente locale adatto prima di attivare il cloud. Fonte: [Supabase — Testing Your Database](https://supabase.com/docs/guides/database/testing).
+`db reset` elimina i dati del database **locale** di sviluppo. Non serve per aggiornare il progetto ospitato. Le suite contengono **152 asserzioni pgTAP: 86 sul contratto iniziale e 66 sul registro esercizi v2**; nell'ambiente di preparazione non sono state eseguite, perché mancavano Docker, PostgreSQL e CLI Supabase. Attendere il risultato effettivo del job database in CI o eseguirle in un ambiente locale adatto prima di attivare il cloud. Fonte: [Supabase — Testing Your Database](https://supabase.com/docs/guides/database/testing), [test iniziali](../supabase/tests/database/user_state.test.sql), [test v2](../supabase/tests/database/exercise_library.test.sql).
 
 Creare il proprio progetto Supabase. Verificarne la versione PostgreSQL e allineare `db.major_version` se differisce dal valore 17 della configurazione locale. Controllare poi il progetto scelto e le migrazioni previste:
 
@@ -45,6 +47,8 @@ supabase db push --remote
 Sostituire `YOUR_PROJECT_REF` con il riferimento del progetto. Rivedere il dry run prima del comando che applica la migrazione. Le opzioni `--remote` indicano esplicitamente il progetto ospitato nella CLI v3. La migrazione iniziale è transazionale e si applica una volta; per cambiamenti successivi aggiungere nuovi file, senza alterare una migrazione già condivisa. Fonti: [progetti locali e ospitati](https://supabase.com/docs/guides/local-development/local-and-hosted-projects), [configurazione CLI](https://supabase.com/docs/guides/local-development/cli/config).
 
 La Data API deve esporre `public`, **non** `passo_private`. L'app usa `public.user_state` per la lettura e `public.save_user_state` per il salvataggio; non richiede privilegi di scrittura diretta sulle tabelle. Contract, policy, limiti e verifica con due utenti sono in [DATABASE.md](DATABASE.md).
+
+L'installazione completa comprende prima `20261130000000_user_state.sql`, poi `20261202000000_exercise_library.sql`. Su un progetto che usa già la prima versione applicare soltanto la nuova migrazione, prima di pubblicare il client IRONVALE che salva documenti v2. La migrazione mantiene la lettura degli archivi v1 e non riscrive i documenti personali esistenti. Per l'operazione nel SQL Editor usare [la guida di aggiornamento](AGGIORNAMENTO.md#2-aggiorna-prima-supabase).
 
 ## 3. Configurare Auth ed email
 

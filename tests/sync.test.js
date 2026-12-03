@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSyncController } from '../src/services/sync.js';
 import { PassoCore } from '../src/domain/progression.js';
+import { ExerciseLibrary } from '../src/domain/exercises.js';
 
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
 const snapshot = name => ({version:1,demo:false,profile:{name,mainPlanId:null},plans:[],sessions:[],draft:null});
@@ -37,9 +38,9 @@ function serverFixture(initial = {}) {
   return server;
 }
 const record=(name,revision=1)=>({state:snapshot(name),revision,updated_at:'2026-11-30T11:00:00Z'});
-function controller(t,server,owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',storage=storageFixture()) {
+function controller(t,server,owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',storage=storageFixture(),options={}) {
   const received=[],statuses=[];
-  const value=createSyncController({gateway:server.gateway(owner),storage,validateState:PassoCore.validateState,onRemote:s=>received.push(clone(s)),onStatus:s=>statuses.push(clone(s)),debounceMs:60000});
+  const value=createSyncController({gateway:server.gateway(owner),storage,validateState:PassoCore.validateState,onRemote:s=>received.push(clone(s)),onStatus:s=>statuses.push(clone(s)),debounceMs:60000,...options});
   t.after(()=>value.dispose());
   return {value,storage,received,statuses};
 }
@@ -182,4 +183,73 @@ test('Unreadable account cache is preserved until an explicit remote reload succ
   assert.deepEqual(value.getPending(),snapshot('Explicitly recovered'));
   assert.notEqual(store.getItem(cacheKey),raw);
   assert.equal(value.getStatus().phase,'synced');
+});
+
+function legacyArchive() {
+  const exercise={id:'legacy-exercise',key:'manual-key',name:'Panca personale',variant:'bilanciere',sets:2,min:8,max:10,load:50,mode:'weight',unit:'kg-total',step:2.5,rir:2,rest:90,note:'Presa media'};
+  const plan={id:'legacy-plan',name:'Scheda originale',revision:4,days:[{id:'legacy-day',name:'Giorno A',exercises:[clone(exercise)]}]};
+  const session={id:'legacy-session',planId:plan.id,planName:plan.name,dayId:'legacy-day',dayName:'Giorno A',startedAt:'2026-11-29T10:00:00Z',endedAt:'2026-11-29T11:00:00Z',status:'complete',advance:true,
+    exercises:[{...clone(exercise),actual:[{load:50,reps:10,rir:2,done:true},{load:50,reps:9,rir:2,done:true}],technique:'ok',pain:false}]};
+  return {...snapshot('Archivio legacy'),profile:{name:'Archivio legacy',mainPlanId:plan.id},plans:[plan],sessions:[session]};
+}
+
+test('Legacy cloud data migrates before delivery while keeping history and the original CAS revision',async t=>{
+  const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',legacy=legacyArchive();
+  const server=serverFixture({[owner]:{state:legacy,revision:7,updated_at:'2026-11-30T12:00:00Z'}});
+  const {value,storage,received}=controller(t,server,owner,storageFixture(),{migrateState:ExerciseLibrary.migrateState});
+  await value.connect(owner);
+  const upgraded=value.getPending();
+  assert.equal(upgraded.version,2);assert.equal(upgraded.exercises.length,1);
+  assert.deepEqual(upgraded.exercises[0].aliases,['manual-key']);
+  assert.deepEqual(upgraded.plans,legacy.plans);assert.deepEqual(upgraded.sessions,legacy.sessions);
+  assert.deepEqual(received.at(-1),upgraded);
+  assert.equal(JSON.parse(storage.getItem(`passo:account:${owner}`)).state.version,2);
+  assert.deepEqual(server.rows.get(owner).state,legacy);
+  assert.equal(server.calls.filter(call=>call.kind==='write').length,0);
+  upgraded.profile.name='Archivio aggiornato';assert.equal(value.change(upgraded),true);await value.flush();
+  assert.equal(server.calls.find(call=>call.kind==='write').expectedRevision,7);
+  assert.equal(server.rows.get(owner).revision,8);assert.equal(server.rows.get(owner).state.version,2);
+  assert.deepEqual(server.rows.get(owner).state.sessions,legacy.sessions);
+});
+
+test('Pending legacy cache remains recoverable offline and synchronizes as version two after reconnecting',async t=>{
+  const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',legacy=legacyArchive(),store=storageFixture();
+  const key=`passo:account:${owner}`,raw=JSON.stringify({state:legacy,revision:3,dirty:true,updatedAt:'2026-11-30T12:00:00Z'});
+  store.setItem(key,raw);
+  const server=serverFixture({[owner]:{state:snapshot('Base remota'),revision:3,updated_at:'2026-11-29T12:00:00Z'}});server.offline=true;
+  const {value,received}=controller(t,server,owner,store,{migrateState:ExerciseLibrary.migrateState});
+  await value.connect(owner);
+  assert.equal(value.getStatus().phase,'offline');assert.equal(value.getPending().version,2);
+  assert.deepEqual(received.at(-1).sessions,legacy.sessions);assert.equal(store.getItem(key),raw);
+  server.offline=false;await value.retry();
+  assert.equal(value.getStatus().phase,'synced');assert.equal(server.rows.get(owner).revision,4);
+  assert.equal(server.rows.get(owner).state.version,2);
+  assert.deepEqual(server.rows.get(owner).state.plans,legacy.plans);
+  assert.deepEqual(server.rows.get(owner).state.sessions,legacy.sessions);
+  assert.equal(JSON.parse(store.getItem(key)).state.version,2);
+});
+
+test('Migration cannot repair invalid input or propagate an invalid output',async t=>{
+  const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';let migrationCalls=0;
+  const malformed=serverFixture({[owner]:{state:{version:1},revision:1,updated_at:'2026-11-30T12:00:00Z'}});
+  const first=controller(t,malformed,owner,storageFixture(),{migrateState:()=>{migrationCalls++;return snapshot('Repair forbidden');}});
+  await first.value.connect(owner);
+  assert.equal(migrationCalls,0);assert.equal(first.value.getStatus().error.code,'invalid-state');assert.equal(first.received.length,0);
+  const server=serverFixture({[owner]:{state:legacyArchive(),revision:2,updated_at:'2026-11-30T12:00:00Z'}});
+  const second=controller(t,server,owner,storageFixture(),{migrateState:source=>({...source,version:2,exercises:[]})});
+  await second.value.connect(owner);
+  assert.equal(second.value.getStatus().error.code,'invalid-state');assert.equal(second.received.length,0);
+  assert.equal(second.value.getPending(),null);assert.equal(server.rows.get(owner).state.version,1);
+  assert.equal(second.storage.getItem(`passo:account:${owner}`),null);
+});
+
+test('A legacy cache that cannot be migrated keeps its original bytes and cannot be overwritten',async t=>{
+  const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',store=storageFixture(),legacy=legacyArchive();
+  legacy.exercises=[{unrecognized:'preserve me'}];
+  const key=`passo:account:${owner}`,raw=JSON.stringify({state:legacy,revision:2,dirty:true,updatedAt:'2026-11-30T12:00:00Z'});
+  store.setItem(key,raw);
+  const server=serverFixture(),{value,received}=controller(t,server,owner,store,{migrateState:ExerciseLibrary.migrateState});
+  await value.connect(owner);await value.retry();await value.flush();
+  assert.equal(value.getStatus().error.code,'invalid-state');assert.equal(value.change(snapshot('Replacement forbidden')),false);
+  assert.equal(store.getItem(key),raw);assert.equal(received.length,0);assert.equal(server.calls.length,0);
 });

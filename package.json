@@ -1,8 +1,8 @@
 {
-  "name": "passo-performance",
-  "version": "0.2.0",
+  "name": "ironvale-workout",
+  "version": "1.0.0",
   "private": true,
-  "description": "Allenamento personale per iPhone, progressioni spiegabili e sincronizzazione Supabase.",
+  "description": "IRONVALE: schede personali, storico degli esercizi e allenamento della forza per iPhone.",
   "type": "module",
   "engines": { "node": ">=24 <25" },
   "scripts": {

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="96 132 320 244" role="img" aria-labelledby="title">
+  <title id="title">Monogramma IRONVALE</title>
+  <path fill="#B8F77B" d="M132 142h84v36h-22v84h22v36h-84v-36h22v-84h-22zm98 0h44l35 105 35-105h44l-61 156h-36z"/>
+  <g fill="#F4F6F2">
+    <path d="M114 330h284v16H114z"/>
+    <rect x="130" y="310" width="20" height="56" rx="4"/>
+    <rect x="106" y="321" width="16" height="34" rx="3"/>
+    <rect x="362" y="310" width="20" height="56" rx="4"/>
+    <rect x="390" y="321" width="16" height="34" rx="3"/>
+  </g>
+</svg>

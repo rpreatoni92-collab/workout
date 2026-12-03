@@ -7,6 +7,7 @@ const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
 const snapshot = name => ({ version: 1, demo: false, profile: { name, mainPlanId: null }, plans: [], sessions: [], draft: null });
+const currentSnapshot = name => ({ ...snapshot(name), version: 2, exercises: [] });
 const user = id => ({ id, user_metadata: { full_name: `Atleta ${id[0]}` } });
 const row = (name, revision = 1) => ({ state: snapshot(name), revision, updated_at: '2026-11-30T12:00:00Z' });
 const cloud = { supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: 'sb_publishable_test', appUrl: 'https://example.test/' };
@@ -88,13 +89,13 @@ test('Login loads the account archive; guest data is uploaded only after explici
   await f.ready;
   await f.handleAccountAction('sign-in', { email: 'a@example.test', password: 'test-password' });
   assert.equal(f.app.getScope(), A);
-  assert.deepEqual(f.app.getState(), snapshot('Archivio cloud A'));
+  assert.deepEqual(f.app.getState(), currentSnapshot('Archivio cloud A'));
   assert.equal(f.getAccount().loaded, true);
   assert.equal(f.calls.filter(call => call.type === 'write').length, 0);
   assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
   await f.handleAccountAction('import-local');
   await f.handleAccountAction('sync');
-  assert.deepEqual(f.rows.get(A).state, f.guest);
+  assert.deepEqual(f.rows.get(A).state, { ...f.guest, version: 2, exercises: [] });
   assert.equal(f.calls.find(call => call.type === 'write').expectedRevision, 4);
   assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
 });
@@ -105,13 +106,13 @@ test('Account changes clear the previous view before reading and logout restores
     beforeRead: async id => { if (id === B) { readingB.resolve(); await releaseB.promise; } }
   });
   await f.ready;
-  assert.deepEqual(f.app.getState(), snapshot('Privato A'));
+  assert.deepEqual(f.app.getState(), currentSnapshot('Privato A'));
   f.emit('SIGNED_IN', user(B)); await readingB.promise;
   assert.equal(f.app.getScope(), B);
   assert.equal(f.getAccount().loaded, false);
   assert.ok(!JSON.stringify(f.app.getState()).includes('Privato A'));
   releaseB.resolve(); await f.waitAccount(value => value.user?.id === B && value.loaded);
-  assert.deepEqual(f.app.getState(), snapshot('Privato B'));
+  assert.deepEqual(f.app.getState(), currentSnapshot('Privato B'));
   await f.handleAccountAction('sign-out');
   assert.equal(f.getAccount().user, null);
   assert.equal(f.app.getScope(), 'guest');
@@ -128,7 +129,7 @@ test('A newer authentication event wins over a delayed initial getUser response'
   verify.resolve(user(A)); await f.ready;
   assert.equal(f.getAccount().user.id, B);
   assert.equal(f.app.getScope(), B);
-  assert.deepEqual(f.app.getState(), snapshot('Account attuale B'));
+  assert.deepEqual(f.app.getState(), currentSnapshot('Account attuale B'));
   assert.ok(!f.calls.some(call => call.type === 'read' && call.id === A));
 });
 
@@ -164,8 +165,36 @@ test('Successful sign-in to the same account clears an authorization error and s
   assert.equal(f.getAccount().error, null);
   assert.equal(f.getAccount().loaded, true);
   assert.equal(f.app.getScope(), A);
-  assert.deepEqual(f.app.getState(), pending);
-  assert.deepEqual(f.rows.get(A).state, pending);
+  assert.deepEqual(f.app.getState(), { ...pending, version: 2, exercises: [] });
+  assert.deepEqual(f.rows.get(A).state, { ...pending, version: 2, exercises: [] });
   assert.equal(f.rows.get(A).revision, 2);
   assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
+});
+
+test('Main migrates legacy exercise archives independently for each account without uploading guest data', async t => {
+  function legacy(id, name) {
+    const ex={id:`ex-${id}`,key:`manual-${id}`,name,variant:'',sets:3,min:8,max:12,load:20,mode:'weight',unit:'kg-total',step:1,rir:2,rest:90,note:''};
+    return {...snapshot(`Utente ${id}`),plans:[{id:`plan-${id}`,name:`Scheda ${id}`,revision:2,days:[{id:`day-${id}`,name:'Giorno 1',exercises:[ex]}]}]};
+  }
+  const legacyA=legacy('a','Panca privata A'),legacyB=legacy('b','Rematore privato B');
+  const f=fixture(t,{initialUser:user(A),initialRows:{
+    [A]:{state:legacyA,revision:4,updated_at:'2026-11-30T12:00:00Z'},
+    [B]:{state:legacyB,revision:6,updated_at:'2026-11-30T12:00:00Z'}
+  }});
+  await f.ready;
+  assert.equal(f.app.getState().version,2);
+  assert.deepEqual(f.app.getState().plans,legacyA.plans);
+  assert.deepEqual(f.app.getState().exercises.map(ex=>ex.aliases),[['manual-a']]);
+  f.emit('SIGNED_IN',user(B));await f.waitAccount(value=>value.user?.id===B&&value.loaded);
+  assert.equal(f.app.getScope(),B);assert.equal(f.app.getState().version,2);
+  assert.deepEqual(f.app.getState().plans,legacyB.plans);
+  assert.deepEqual(f.app.getState().exercises.map(ex=>ex.aliases),[['manual-b']]);
+  assert.ok(!JSON.stringify(f.app.getState()).includes('Panca privata A'));
+  const cacheA=JSON.parse(f.storage.getItem(`passo:account:${A}`));
+  const cacheB=JSON.parse(f.storage.getItem(`passo:account:${B}`));
+  assert.equal(cacheA.state.version,2);assert.equal(cacheB.state.version,2);
+  assert.deepEqual(cacheA.state.plans,legacyA.plans);assert.deepEqual(cacheB.state.plans,legacyB.plans);
+  assert.deepEqual(f.rows.get(A).state,legacyA);assert.deepEqual(f.rows.get(B).state,legacyB);
+  assert.equal(f.calls.filter(call=>call.type==='write').length,0);
+  assert.equal(f.storage.getItem('passo-personal-v1'),f.guestBytes);
 });

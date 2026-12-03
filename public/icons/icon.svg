@@ -1,5 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Passo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">IRONVALE</title>
+  <desc id="desc">Monogramma geometrico IV sopra una barra con piastre.</desc>
   <rect width="512" height="512" fill="#10151B"/>
-  <path fill="#B8F77B" fill-rule="evenodd" d="M148 124h134a94 94 0 0 1 0 188h-76v76h-58V124Zm58 54v80h64a40 40 0 0 0 0-80h-64Z"/>
-  <circle cx="351" cy="367" r="20" fill="#B8F77B"/>
+  <rect x="32" y="32" width="448" height="448" rx="112" fill="#242C34"/>
+  <path fill="#B8F77B" d="M132 142h84v36h-22v84h22v36h-84v-36h22v-84h-22zm98 0h44l35 105 35-105h44l-61 156h-36z"/>
+  <g fill="#F4F6F2">
+    <path d="M114 330h284v16H114z"/>
+    <rect x="130" y="310" width="20" height="56" rx="4"/>
+    <rect x="106" y="321" width="16" height="34" rx="3"/>
+    <rect x="362" y="310" width="20" height="56" rx="4"/>
+    <rect x="390" y="321" width="16" height="34" rx="3"/>
+  </g>
 </svg>

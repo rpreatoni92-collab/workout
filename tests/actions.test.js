@@ -7,7 +7,7 @@ function fixture(api) {
   const document={addEventListener:(name,fn)=>handlers.set(name,fn),removeEventListener:(name,fn)=>{if(handlers.get(name)===fn)handlers.delete(name);}};
   const dispose=bindActions(document,api);
   function dispatch(type,command,values={}) {
-    const attribute=type==='click'?'data-onclick':'data-onchange';
+    const attribute=type==='click'?'data-onclick':type==='input'?'data-oninput':'data-onchange';
     const element={disabled:false,value:'',checked:false,...values,getAttribute:name=>name===attribute?command:null,closest:()=>element};
     handlers.get(type)?.({type,target:element,preventDefault(){}});
   }
@@ -34,6 +34,13 @@ test('Checkboxes and numeric arguments preserve their actual types',()=>{
 test('A declared close-and-open action chain runs in order',()=>{
   const calls=[],f=fixture({closeModal:()=>calls.push('close'),freeSetup:()=>calls.push('free')});
   f.dispatch('click','App.closeModal();App.freeSetup()');assert.deepEqual(calls,['close','free']);
+});
+
+test('Exercise search receives typed text through the delegated input listener',()=>{
+  const calls=[],f=fixture({searchExercises:value=>calls.push(value)});
+  f.dispatch('input','App.searchExercises(this.value)',{value:'Panca "libera"'});
+  assert.deepEqual(calls,['Panca "libera"']);
+  f.dispose();assert.equal(f.handlers.size,0);
 });
 
 test('Undeclared functions and expressions are rejected',()=>{

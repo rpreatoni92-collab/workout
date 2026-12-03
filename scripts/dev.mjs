@@ -41,5 +41,5 @@ const server = createServer(async (request, response) => {
   } catch (error) { end(error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 404 : 500, 'Risorsa non disponibile.'); }
 });
 server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `Porta ${port} già in uso.` : 'Impossibile avviare il server.'); process.exitCode = 1; });
-server.listen(port, '127.0.0.1', () => console.log(`Passo: http://127.0.0.1:${port}/ — solo dist; Ctrl+C per chiudere.`));
+server.listen(port, '127.0.0.1', () => console.log(`IRONVALE: http://127.0.0.1:${port}/ — solo dist; Ctrl+C per chiudere.`));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.close(() => process.exit(0)));

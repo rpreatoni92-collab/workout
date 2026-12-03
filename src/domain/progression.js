@@ -1,4 +1,6 @@
-/* Passo: pure, deterministic domain functions. No I/O and no state mutation. */
+import { validateRegistry } from './exercises.js';
+
+/* IRONVALE: pure, deterministic domain functions. No I/O and no state mutation. */
 export const PassoCore = (() => {
   'use strict';
 
@@ -87,7 +89,7 @@ export const PassoCore = (() => {
       && (ex.load === null || (finite(ex.load) && ex.load >= 0 && ex.load <= 2000));
     if (!validTarget) return result('caution', 'Controlla i dati', 'Completa o correggi i parametri della scheda prima di usare i suggerimenti.');
 
-    if (ex.pain === true) return result('caution', 'Nessun aumento suggerito', 'Hai indicato dolore nella sessione corrente: il prototipo sospende i suggerimenti di progressione.');
+    if (ex.pain === true) return result('caution', 'Nessun aumento suggerito', 'Hai indicato dolore nella sessione corrente: l’app sospende i suggerimenti di progressione.');
     if (ex.technique === 'hard') return result('caution', 'Conferma la tecnica', 'Hai indicato una tecnica faticosa o da rivedere nella sessione corrente: nessun aumento automatico.');
 
     const sameKey = allForKey(state, ex);
@@ -118,7 +120,7 @@ export const PassoCore = (() => {
       || item.exercise.actual.some(set => !record(set) || set.done !== true || !finite(set.reps)));
     if (incomplete) return result('hold', 'Completa una base confrontabile', 'Una delle ultime esposizioni è parziale o contiene serie non completate o ripetizioni mancanti. Non viene saltata per recuperare risultati più favorevoli.');
 
-    if (recent.length < 2) return result('confirm', 'Conferma con un’altra sessione', 'È disponibile una sola esposizione confrontabile. Registra un’altra sessione con gli stessi obiettivi: due esposizioni sono una regola dimostrativa del prototipo, non una soglia universale.');
+    if (recent.length < 2) return result('confirm', 'Conferma con un’altra sessione', 'È disponibile una sola esposizione confrontabile. Registra un’altra sessione con gli stessi obiettivi: due esposizioni sono una regola applicativa, non una soglia universale.');
 
     if (sameKey.length < 2 || !sameTarget(sameKey[1].exercise, ex) || recent.some(item => !sameTarget(item.exercise, ex))) {
       return result('confirm', 'Conferma la nuova base', 'Le due ultime esposizioni non condividono serie, intervallo, recupero, variante, modalità e unità attuali. Registra due esposizioni consecutive con la nuova impostazione.');
@@ -129,10 +131,10 @@ export const PassoCore = (() => {
 
     if (ex.mode !== 'weight') {
       return result('manual', 'Progressione manuale', ex.mode === 'assist'
-        ? 'Lo storico è disponibile. Per gli esercizi assistiti il prototipo non aumenta o riduce automaticamente l’assistenza: modifica l’obiettivo manualmente.'
+        ? 'Lo storico è disponibile. Per gli esercizi assistiti l’app lascia la variazione dell’assistenza alla modifica manuale dell’obiettivo.'
         : ex.mode === 'time'
-          ? 'Lo storico dei tempi è disponibile. Il prototipo lascia la progressione della durata alla modifica manuale della scheda.'
-          : 'Lo storico è disponibile. Per gli esercizi a corpo libero il prototipo lascia la progressione alla modifica manuale della scheda.');
+          ? 'Lo storico dei tempi è disponibile. La progressione della durata richiede una modifica manuale della scheda.'
+          : 'Lo storico è disponibile. Per gli esercizi a corpo libero la progressione richiede una modifica manuale della scheda.');
     }
 
     if (recent.some(item => item.exercise.technique !== 'ok')) {
@@ -140,23 +142,23 @@ export const PassoCore = (() => {
     }
     const rows = recent.flatMap(item => item.exercise.actual);
     if (rows.some(set => !finite(set.rir))) {
-      return result('hold', 'Manca il margine registrato', 'Manca il valore RIR in almeno una serie delle ultime due esposizioni. Senza questo dato il prototipo non propone aumenti.');
+      return result('hold', 'Manca il margine registrato', 'Manca il valore RIR in almeno una serie delle ultime due esposizioni. Senza questo dato l’app sospende i suggerimenti di aumento.');
     }
     if (rows.some(set => set.rir < ex.rir)) {
-      return result('hold', 'Mantieni la base', `In almeno una serie il margine registrato è sotto il RIR obiettivo (${fmt(ex.rir)}). Il prototipo non propone aumenti; questa è una regola configurata, non una soglia universale.`);
+      return result('hold', 'Mantieni la base', `In almeno una serie il margine registrato è sotto il RIR obiettivo (${fmt(ex.rir)}). L’app mantiene il carico: questa è una regola configurata, non una soglia universale.`);
     }
     if (!finite(ex.load) || rows.some(set => !finite(set.load))) {
       return result('hold', 'Conferma il carico di base', 'Manca un carico numerico nella scheda o in almeno una serie delle ultime due esposizioni. Non è possibile calcolare un incremento confrontabile.');
     }
     const base = rows[0].load;
     if (rows.some(set => !sameNumber(set.load, base))) {
-      return result('hold', 'Carichi non uniformi', 'Le ultime due esposizioni contengono carichi diversi tra serie o sedute. Il prototipo richiede un carico uniforme per questo suggerimento automatico.');
+      return result('hold', 'Carichi non uniformi', 'Le ultime due esposizioni contengono carichi diversi tra serie o sedute. La regola applicativa richiede un carico uniforme per questo suggerimento automatico.');
     }
     if (!sameNumber(base, ex.load)) {
       return result('confirm', 'Conferma il nuovo carico', 'Il carico programmato è diverso da quello delle ultime due esposizioni. Registra due esposizioni alla nuova base prima di applicare un ulteriore aumento.');
     }
     if (rows.some(set => set.reps < ex.min)) {
-      return result('hold', 'Consolida le ripetizioni', 'Almeno una serie delle ultime due esposizioni è sotto il minimo previsto. Il prototipo mantiene il carico programmato.');
+      return result('hold', 'Consolida le ripetizioni', 'Almeno una serie delle ultime due esposizioni è sotto il minimo previsto. L’app mantiene il carico programmato.');
     }
 
     const latestTotal = recent[0].exercise.actual.reduce((sum, row) => sum + row.reps, 0);
@@ -164,13 +166,13 @@ export const PassoCore = (() => {
     if (latestTotal < previousTotal) return result('hold', 'Consolida la prestazione', `A parità di carico e obiettivo le ripetizioni totali registrate sono passate da ${previousTotal} a ${latestTotal}. Il software sospende la proposta di aumento: un singolo calo non dimostra da solo affaticamento o necessità di scarico.`);
     const allAtTop = rows.every(set => set.reps >= ex.max);
     if (allAtTop) {
-      if (ex.load <= 0) return result('hold', 'Imposta una base positiva', 'Con un carico di base pari a zero il prototipo non calcola un incremento percentuale. Imposta manualmente il carico successivo.');
+      if (ex.load <= 0) return result('hold', 'Imposta una base positiva', 'Un incremento percentuale richiede un carico di base positivo. Imposta manualmente il carico successivo.');
       if (ex.step > ex.load * 0.1 + 1e-8) {
-        return result('hold', 'Incremento da rivedere', `Il passo configurato (${fmt(ex.step)} ${unitLabel(ex.unit)}) supera il 10% del carico attuale. Il prototipo blocca questo aumento: il 10% è un limite dimostrativo scelto per l’interfaccia, non una soglia universale.`);
+        return result('hold', 'Incremento da rivedere', `Il passo configurato (${fmt(ex.step)} ${unitLabel(ex.unit)}) supera il 10% del carico attuale. L’app sospende il suggerimento: il 10% è un limite applicativo configurato, non una soglia universale.`);
       }
       const proposed = Number((ex.load + ex.step).toFixed(4));
       if (!finite(proposed) || proposed <= ex.load) return result('hold', 'Incremento non gestibile', 'Il passo configurato non produce un nuovo carico valido. Modifica il carico manualmente.');
-      if (proposed > 2000) return result('hold', 'Limite del campo superato', 'Il nuovo valore supererebbe il limite di 2000 previsto dal campo carico del prototipo. Nessuna modifica automatica viene proposta.');
+      if (proposed > 2000) return result('hold', 'Limite del campo superato', 'Il nuovo valore supererebbe il limite di 2000 previsto dal campo carico. Imposta un valore entro il limite supportato.');
       return result('increase', 'Incremento disponibile', `Nelle ultime due sessioni tutte le serie raggiungono almeno ${ex.max} ripetizioni a ${fmt(ex.load)} ${unitLabel(ex.unit)}, con tecnica regolare e RIR almeno ${fmt(ex.rir)}. Il passo configurato porta a ${fmt(proposed)} ${unitLabel(ex.unit)}. È una regola dimostrativa: puoi accettare, modificare o ignorare il suggerimento.`, { load: proposed, canApply: true });
     }
 
@@ -323,7 +325,7 @@ export const PassoCore = (() => {
   function validateState(state) {
     const errors = [];
     if (!record(state)) return ['Archivio: struttura non valida.'];
-    if (state.version !== 1) errors.push('Archivio: versione non supportata (è richiesta la versione 1).');
+    if (![1, 2].includes(state.version)) errors.push('Archivio: versione non supportata (sono ammesse le versioni 1 e 2).');
     if (typeof state.demo !== 'boolean') errors.push('Archivio: il flag demo deve essere vero o falso.');
     if (!record(state.profile)) errors.push('Archivio: profilo non valido.');
     else {
@@ -355,6 +357,7 @@ export const PassoCore = (() => {
       validateSession(state.draft, 'Sessione in corso', errors, sessionIds);
       if (record(state.draft) && state.draft.status !== 'draft') errors.push('Sessione in corso: lo stato deve essere draft.');
     }
+    if (state.version === 2) errors.push(...validateRegistry(state));
     return errors;
   }
 

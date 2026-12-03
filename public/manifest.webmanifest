@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Passo — Allenamento personale",
-  "short_name": "Passo",
-  "description": "La tua scheda, i tuoi esercizi e il prossimo passo.",
+  "name": "IRONVALE — Allenamento personale",
+  "short_name": "IRONVALE",
+  "description": "La tua scheda. I tuoi esercizi. Progressi misurabili.",
   "lang": "it",
   "start_url": "./",
   "scope": "./",

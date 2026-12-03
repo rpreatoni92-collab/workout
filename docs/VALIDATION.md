@@ -1,42 +1,42 @@
-# Verifica della consegna — Passo 0.2.0
+# Verifica della consegna — IRONVALE 1.0.0
 
-Data: **30 novembre 2026**. Questa pagina registra le prove eseguite durante la preparazione del progetto; non attesta l'esito di futuri job GitHub Actions o di una distribuzione remota.
+Ricontrollo del **3 dicembre 2026**, dopo il recupero dei file di consegna. Questo documento registra i controlli realmente eseguiti e distingue la preparazione dalla pubblicazione.
 
-## Esiti osservati
+## Esiti
 
-| Controllo | Esito |
+| Controllo | Risultato |
 | --- | --- |
-| Installazione dal lock, Node 24, senza dipendenze esterne | `npm ci --offline --ignore-scripts --no-audit --no-fund` riuscito |
-| Sintassi dei 13 moduli, import locali, riferimenti HTML, manifest | `npm run check` riuscito |
-| Progressioni e validazione degli archivi | 63 test superati |
-| Flussi della UI eseguiti in un DOM simulato | 30 test superati |
-| Gateway Supabase con client simulato | 14 test superati |
-| Controller di sincronizzazione, cache e conflitti | 13 test superati |
-| Azioni delegate senza esecuzione di stringhe JavaScript | 6 test superati |
-| Avvio e transizioni di account con composizione reale e gateway simulato | 6 test superati |
-| Totale `npm test` | **132 superati, 0 falliti, 0 saltati** |
-| Build statica | `npm run build` riuscito, 17 file; hash della build locale `bb8dd164060897e8c407` |
-| Esportazione autonoma | `npm run standalone` riuscito, 140.349 byte, senza risorse esterne |
-| Server HTTP locale | HTML, JS, CSS, manifest e PNG serviti con MIME corretti; HEAD corretto; POST rifiutato |
-| Esposizione dei file di sviluppo | `.env` e traversal rifiutati; documentazione e `package.json` non serviti |
-| Configurazione pubblica | Chiavi privilegiate rifiutate; CSP con origine Supabase esplicita |
-| Database | Migrazione e 86 asserzioni pgTAP revisionate staticamente; **non eseguite** |
+| Installazione dal lock | `npm ci --offline --ignore-scripts --no-audit --no-fund`: riuscita |
+| Sintassi, import, HTML, manifest | `npm run check`: riuscito, 14 moduli |
+| Progressioni e validazione | 66 test superati |
+| Esercizi personali, alias e migrazione | 26 test superati |
+| UI con DOM simulato | 49 test superati |
+| Gateway con client iniettato | 14 test superati |
+| Sincronizzazione e cache | 17 test superati |
+| Azioni delegate | 7 test superati |
+| Avvio e account | 7 test superati |
+| Totale | **186 test superati, 0 falliti, 0 saltati** |
+| Build con configurazione pubblica del progetto esistente | Riuscita: 20 file, hash `9840fa253174d6d9ce3f` |
+| HTML autonomo | Riuscito: 206.676 byte, moduli/CSS/icone incorporati, modalità locale |
+| Database | Migrazioni revisionate; 152 asserzioni pgTAP predisposte, non eseguite su PostgreSQL in questo ambiente |
+| Pubblicazione remota | Nessun nuovo commit, deploy o aggiornamento Supabase confermato |
 
-Il runtime npm ha emesso un avviso relativo a una configurazione `http-proxy` dell'ambiente, senza impedire installazione o build. Non è una configurazione inclusa nel progetto.
+## Copertura funzionale
 
-## Cosa coprono le prove
+Le prove coprono schede scritte liberamente, scelta della principale, copia dei programmi, conservazione dello storico, sessioni parziali, ripresa delle bozze e importazione con conferma. La libreria conserva gli esercizi anche senza una scheda e permette di riutilizzare la stessa identità in giorni e programmi diversi.
 
-Le prove principali esercitano la creazione di una scheda di tre giorni con esercizi liberi; la selezione della scheda principale; la ripresa di una seduta; il salvataggio parziale; lo storico indipendente dalle modifiche alla scheda; l'importazione con conferma; il recupero dopo errori di rete e di autenticazione; la conservazione di una cache illeggibile e i conflitti tra scritture.
+Il riferimento viene dall'ultima esecuzione reale per data, non dal massimo storico. Sono conservati i carichi diversi per serie e l'eventuale carattere parziale della seduta. Dopo una pausa, riprendere il riferimento richiede una scelta esplicita. Preparare una seduta non segna serie come eseguite e non compila ripetizioni o RIR inventati.
 
-Le progressioni sono verificate anche con dati mancanti, varianti diverse, carichi non uniformi, tecnica dichiarata difficile, fastidio registrato, date future, registrazioni oltre la finestra prevista, cambi di recupero e cali delle ripetizioni. Questo dimostra il comportamento del codice, **non l'efficacia fisiologica dell'algoritmo**. Le basi e i limiti delle regole sono in [SCIENCE.md](SCIENCE.md).
+La migrazione v1/v2 e i collegamenti conservano gli snapshot originali. Modificare la base personale non viene annullato aprendo una vecchia scheda. Varianti importate con spazi significativi mantengono l'identità. Le modifiche aperte e i caricamenti degli account sono protetti dalle sostituzioni concorrenti. Il recupero di un archivio illeggibile esporta i byte originali.
 
-La suite e i suoi limiti sono descritti in [TESTING.md](TESTING.md). Il contratto del database è in [DATABASE.md](DATABASE.md).
+I sei esempi iniziali restano esportabili e sono esclusi dai riferimenti reali. Le unità per manubrio, corpo libero e durata sono distinte e verificate. Gli account mantengono cache separate e controllo della revisione nelle scritture.
 
-## Verifiche da completare prima dell'uso con dati reali
+## Limiti delle verifiche
 
-1. Eseguire la migrazione e le 86 asserzioni pgTAP nello stack Supabase, localmente o attraverso il job CI predisposto.
-2. Collegare un progetto Supabase di prova e verificare con due account reali l'isolamento, la conferma email, il recupero della password, la scadenza della sessione e i conflitti tra dispositivi.
-3. Verificare su Safari iPhone e dalla schermata Home: tastiera, safe area, modali, scorrimento, esportazione/importazione, perdita di rete e aggiornamento del service worker durante una seduta.
-4. Controllare la distribuzione effettiva, gli URL di ritorno Auth e il recapito delle email prima di trasferire l'archivio personale.
+I test UI usano un DOM simulato. Non rappresentano una verifica visiva di Safari iPhone, VoiceOver, tastiera, safe area o icona Home. Il gateway usa un client iniettato: conferma email, accesso e isolamento tra due account reali devono essere verificati sul servizio configurato.
 
-In questo ambiente non erano disponibili Docker/PostgreSQL, un browser Safari o connessioni autorizzate per pubblicare su GitHub e Supabase. Il client tramite CDN, il servizio email, i workflow remoti e l'installazione iPhone non sono stati esercitati. Nessun progetto remoto è stato creato o modificato.
+PostgreSQL, Docker e Supabase CLI non sono disponibili in questo ambiente. I test SQL vanno eseguiti nel job CI isolato, non sul database personale. Il caricamento nel browser della sessione precedente si è interrotto prima di un commit confermato. Nessuna pubblicazione è dichiarata sulla base dei soli test locali.
+
+Le basi e i limiti delle progressioni sono documentati in [SCIENCE.md](SCIENCE.md). Le soglie applicative sono trasparenti: i test dimostrano il comportamento del codice, non l'efficacia fisiologica individuale.
+
+Per aggiornare l'app esistente seguire [AGGIORNAMENTO.md](AGGIORNAMENTO.md): migrazione database prima del client, CI riuscita, workflow Pages manuale. L'indirizzo e le chiavi di storage rimangono quelli esistenti.

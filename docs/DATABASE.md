@@ -1,8 +1,10 @@
-# Database e sincronizzazione — Passo v1
+# Database e sincronizzazione — IRONVALE v1/v2
 
-Il database conserva **uno snapshot validato per account**. Il formato coincide con quello dell’app e dell’esportazione JSON: schede personali, esercizi liberi, risultati, sessione in corso e preferenze rimangono nello stesso documento. Ogni scrittura richiede la revisione letta in precedenza; una modifica concorrente produce un conflitto esplicito.
+Il database conserva **uno snapshot validato per account**. Il formato coincide con quello dell’app e dell’esportazione JSON: schede personali, esercizi liberi, risultati, sessione in corso e preferenze rimangono nello stesso documento. La versione 2 aggiunge una libreria di esercizi personali indipendente dalle schede. Ogni scrittura richiede la revisione letta in precedenza; una modifica concorrente produce un conflitto esplicito.
 
-Implementazione: [`20261130000000_user_state.sql`](../supabase/migrations/20261130000000_user_state.sql). Configurazione locale: [`config.toml`](../supabase/config.toml). Test: [`user_state.test.sql`](../supabase/tests/database/user_state.test.sql).
+Implementazione iniziale, conservata senza modifiche: [`20261130000000_user_state.sql`](../supabase/migrations/20261130000000_user_state.sql). Estensione compatibile: [`20261202000000_exercise_library.sql`](../supabase/migrations/20261202000000_exercise_library.sql). Configurazione locale: [`config.toml`](../supabase/config.toml). Test: [`user_state.test.sql`](../supabase/tests/database/user_state.test.sql) e [`exercise_library.test.sql`](../supabase/tests/database/exercise_library.test.sql).
+
+Il nuovo marchio non rinomina tabella, RPC o schema privato `passo_private`: questi nomi costituiscono il contratto tecnico distribuito. La migrazione v2 non modifica righe esistenti, storico, revisione, proprietario, RLS o permessi della tabella.
 
 ## 1. Contratto stabile con il frontend
 
@@ -11,7 +13,7 @@ Implementazione: [`20261130000000_user_state.sql`](../supabase/migrations/202611
 | Colonna | Tipo | Significato |
 | --- | --- | --- |
 | `user_id` | `uuid`, chiave primaria | Proprietario ricavato da `auth.uid()`; riferimento a `auth.users.id`. |
-| `state` | `jsonb` | Documento applicativo completo, versione 1. |
+| `state` | `jsonb` | Documento applicativo completo, versione 1 o 2. |
 | `revision` | `bigint` | Revisione del server: parte da 1 e aumenta di uno a ogni salvataggio riuscito. |
 | `created_at` | `timestamptz` | Data assegnata dal server alla prima scrittura. |
 | `updated_at` | `timestamptz` | Data assegnata dal server alla scrittura corrente. |
@@ -95,11 +97,13 @@ L’accesso amministrativo resta una responsabilità separata dalla RLS applicat
 
 ## 3. Formato e limiti applicati dal database
 
-La struttura principale richiede esattamente `version`, `demo`, `profile`, `plans`, `sessions` e `draft`; `version` deve essere 1. Le strutture interne tollerano proprietà aggiuntive per compatibilità con evoluzioni dell’interfaccia. I campi conosciuti conservano tipi e limiti verificati. È supportata la preferenza opzionale `profile.preferences.theme`, con valori `auto`, `dark` e `light`.
+Il server accetta due formati espliciti. La versione 1 richiede esattamente `version`, `demo`, `profile`, `plans`, `sessions` e `draft`, con `version: 1`. La versione 2 mantiene questi campi e richiede anche `exercises`, con `version: 2`. Una versione sconosciuta o un campo aggiuntivo non previsto al livello principale viene rifiutato. Le strutture interne tollerano proprietà aggiuntive per compatibilità con evoluzioni dell’interfaccia; i campi conosciuti conservano tipi e limiti verificati. È supportata la preferenza opzionale `profile.preferences.theme`, con valori `auto`, `dark` e `light`.
 
 | Oggetto o campo | Limite |
 | --- | --- |
 | Snapshot completo | 4.194.304 byte, cioè 4 MiB, misurati sulla rappresentazione testuale UTF-8 di JSONB |
+| Esercizi personali salvati, v2 | Fino a 1.000 definizioni; la libreria può essere vuota |
+| Alias per definizione, v2 | Da 1 a 100, distinti e comprendenti la chiave principale |
 | Schede | 100 |
 | Giorni per scheda | Da 1 a 14 |
 | Esercizi per giorno | Da 1 a 30 |
@@ -122,6 +126,51 @@ Una sessione `complete` deve contenere esercizi e tutte le serie previste, marca
 I risultati possono continuare a riferirsi a una scheda eliminata: nomi, obiettivi e risultati della sessione sono snapshot. La selezione `profile.mainPlanId`, invece, deve riferirsi a una scheda attualmente presente.
 
 La validazione lato client mantiene i messaggi dettagliati utili alla compilazione. Il controllo nel database protegge anche dalle richieste che non passano attraverso l’interfaccia. Gli errori della RPC non includono il documento rifiutato.
+
+### Libreria personale v2 e riferimenti
+
+`state.exercises` contiene definizioni piatte. Ogni definizione ha gli stessi campi di un esercizio programmato, più `aliases`. Esempio di una voce:
+
+```json
+{
+  "id": "library-example",
+  "key": "movement-example",
+  "aliases": ["movement-example", "legacy-movement-example"],
+  "name": "Esercizio personale",
+  "variant": "Attrezzo A",
+  "mode": "weight",
+  "unit": "kg-total",
+  "sets": 3,
+  "min": 8,
+  "max": 12,
+  "load": null,
+  "step": 1,
+  "rir": 2,
+  "rest": 90,
+  "note": ""
+}
+```
+
+L'esempio illustra il formato, non propone un programma di allenamento. I parametri sono valori predefiniti riutilizzabili, distinti dai risultati effettivi delle sedute. Una definizione può essere salvata prima di inserirla in qualsiasi scheda.
+
+| Campo o relazione | Regola |
+| --- | --- |
+| `definition.id` | Unico nella libreria; identifica la voce salvata |
+| `definition.key` | Chiave principale, sempre presente anche in `aliases` |
+| `aliases` | Chiavi sicure nel formato degli ID; nessun duplicato nella stessa definizione |
+| Identità confrontabile | Tupla esatta `(alias, variant, mode, unit)` |
+| Occorrenza in una scheda, seduta o bozza | Il suo `key` deve risolvere esattamente una definizione con la stessa variante, modalità e unità |
+| Nome, obiettivi e carico della definizione | Non devono coincidere con il testo o gli obiettivi già conservati nelle sedute |
+
+L'uguaglianza è esatta e distingue maiuscole, spazi, attrezzi e unità. Nomi simili non creano un collegamento. Un alias non può essere rivendicato da due definizioni con la stessa firma; può invece ricomparire per una variante, modalità o unità diversa. Il controllo SQL usa tuple JSONB, evitando ambiguità dovute a separatori concatenati o confronti testuali dipendenti dalla collazione.
+
+Le occorrenze nei piani, nello storico e nella bozza **non acquisiscono nuovi campi obbligatori**. Continuano a conservare `id`, `key`, variante, unità e parametri originali. Gli alias permettono di collegare chiavi precedenti a una definizione personale senza riscrivere quei documenti. Gli `id` delle occorrenze restano distinti dall'identificativo della voce di libreria; la risoluzione usa la chiave e la firma.
+
+Tutti i riferimenti di un documento v2 devono trovare una voce nella propria libreria. La rimozione di una definizione ancora usata, una modifica della firma che lasci riferimenti orfani o il trasferimento ambiguo di un alias vengono rifiutati. Un collegamento esplicito può spostare alias fra definizioni compatibili, purché il documento risultante resti coerente. Anche dopo aver eliminato una scheda, gli esercizi presenti nello storico richiedono la relativa definizione.
+
+Il controllo riguarda sempre **lo stesso snapshot dell'account**. Non legge librerie di altri utenti e non utilizza un catalogo condiviso: conoscere un alias o un identificativo usato da un'altra persona non dà accesso ai suoi dati. Due account possono usare gli stessi identificativi nelle rispettive copie, protette dalle policy del proprietario.
+
+La migrazione SQL non calcola consigli, non copia un vecchio carico nei risultati effettivi e non marca serie come svolte. L'eventuale riferimento all'ultima seduta appartiene alla logica client; i risultati `actual` restano dati della singola seduta, soggetti agli stessi vincoli precedenti.
 
 ## 4. Concorrenza, importazione e storico
 
@@ -151,11 +200,26 @@ supabase test db
 
 `supabase db reset` ricrea il database **locale** e ne rimuove i dati locali prima di applicare le migrazioni. Usarlo su un ambiente di sviluppo riproducibile. I test creano due account permanenti e un account anonimo nella propria transazione, poi eseguono `rollback`. Non esiste un `seed.sql` con account o allenamenti destinati al progetto reale.
 
-La suite contiene 86 asserzioni su isolamento fra utenti, permessi anonimi, account Auth anonimi, tentativi di falsificazione del proprietario, revisione errata, conflitti fra client, limiti del documento, sessioni incomplete, date e conservazione degli esercizi personali. Include anche offset orari invalidi e numeri JSON come `1.0` equivalenti a un intero. I casi CAS verificano due tentativi con la stessa revisione; non costituiscono un benchmark con client paralleli. La pipeline avvia l’intero stack locale per includere lo schema e le funzioni Auth. Fonti: [Testing Your Database](https://supabase.com/docs/guides/database/testing), [pgTAP](https://supabase.com/docs/guides/database/extensions/pgtap).
+La suite iniziale conserva 86 asserzioni su isolamento fra utenti, permessi anonimi, account Auth anonimi, tentativi di falsificazione del proprietario, revisione errata, conflitti fra client, limiti del documento, sessioni incomplete, date e conservazione degli esercizi personali. Include anche offset orari invalidi e numeri JSON come `1.0` equivalenti a un intero. La suite della libreria aggiunge 66 asserzioni, per **152 complessive**: v1 compatibile, v2 con esercizi indipendenti, collegamenti fra schede, alias malformati o ambigui, riferimenti orfani, limiti, storico conservato, errori CAS e isolamento di due account con alias identici.
+
+I casi CAS verificano due tentativi con la stessa revisione; non costituiscono un benchmark con client paralleli. Le fixture sono create in transazioni poi annullate. La pipeline avvia l’intero stack locale per includere lo schema e le funzioni Auth. Fonti: [Testing Your Database](https://supabase.com/docs/guides/database/testing), [pgTAP](https://supabase.com/docs/guides/database/extensions/pgtap).
 
 **Stato di verifica alla preparazione del repository:** schema JSON, fixture e TOML sono stati controllati staticamente. La suite pgTAP è predisposta ma non è stata eseguita nell’ambiente di preparazione, dove non sono disponibili Docker, PostgreSQL o la CLI Supabase. Il risultato effettivo della pipeline resta un requisito di verifica prima del rilascio.
 
-La migrazione è transazionale e destinata a essere applicata una volta dalla cronologia Supabase. Un tentativo manuale di riapplicarla su oggetti già esistenti fallisce deliberatamente, invece di ignorare differenze di struttura o permessi. Le modifiche successive devono arrivare in nuovi file di migrazione; non modificare una migrazione già applicata a un progetto condiviso.
+Le migrazioni sono transazionali e destinate a essere applicate una volta dalla cronologia Supabase. Un tentativo manuale di riapplicarle su oggetti già esistenti fallisce deliberatamente, invece di ignorare differenze di struttura o permessi. Le modifiche successive devono arrivare in nuovi file; non modificare una migrazione già applicata a un progetto condiviso.
+
+### Ordine di rilascio v2
+
+1. Applicare prima `20261202000000_exercise_library.sql` al database già inizializzato con la migrazione v1. Un progetto nuovo applica entrambe nell'ordine della cronologia.
+2. Eseguire entrambe le suite SQL. Il nuovo helper costruisce lo schema v2 a partire da quello v1 immutato; il validatore comune seleziona lo schema dalla versione e aggiunge l'integrità della libreria soltanto per v2.
+3. Pubblicare il client aggiornato, che migra il documento in lettura. La conversione costruisce le definizioni e gli alias senza riscrivere piani, risultati o bozza; il successivo salvataggio usa la stessa revisione CAS letta dal server.
+4. Verificare un account già esistente e uno nuovo. Il primo salvataggio v2 riuscito incrementa la revisione come una normale modifica. L'applicazione della sola migrazione SQL lascia invece intatti versione del documento, revisioni e timestamp esistenti.
+
+Il validatore viene aggiornato con `CREATE OR REPLACE FUNCTION`, mantenendo identità, proprietario, permessi e riferimento del vincolo `CHECK` già installato. Le regole v1 non vengono ristrette e non è necessario trasformare o risalvare in massa gli archivi esistenti. Cambiamenti futuri che restringano il contenuto ammesso richiederanno invece una verifica esplicita dei documenti già conservati. Fonti: [PostgreSQL — CREATE FUNCTION](https://www.postgresql.org/docs/17/sql-createfunction.html), [CHECK constraints](https://www.postgresql.org/docs/17/ddl-constraints.html).
+
+**Se il client v2 viene pubblicato prima della migrazione, il vecchio database rifiuta il suo documento con `22023 / invalid_app_state`.** La copia locale va conservata ed esportata se necessario; applicare la migrazione e riprovare con la normale verifica della revisione. Non eliminare la libreria né abbassare artificialmente `version` per forzare il salvataggio.
+
+L'accettazione server di v1 durante il rollout non rende il vecchio frontend capace di leggere v2. Dopo che un account ha salvato una libreria, usare un client aggiornato: un ritorno al vecchio frontend può produrre errori di formato. Il protocollo non effettua una conversione inversa né un merge fra le due versioni. Il limite complessivo di 4 MiB resta invariato; la nuova libreria contribuisce alla dimensione del documento.
 
 ## 6. Applicazione a un progetto Supabase
 
@@ -177,7 +241,7 @@ Prima di rendere disponibile l’app agli utenti, verificare nel browser il perc
 
 ## Fonti tecniche
 
-Documentazione ufficiale consultata il 30 novembre 2026:
+Documentazione ufficiale consultata il 30 novembre 2026, con verifica delle modifiche alle funzioni e ai vincoli il 2 dicembre 2026:
 
 - [Supabase — Row Level Security](https://supabase.com/docs/guides/database/postgres/row-level-security)
 - [Supabase — Database functions](https://supabase.com/docs/guides/database/functions)
@@ -190,3 +254,5 @@ Documentazione ufficiale consultata il 30 novembre 2026:
 - [Supabase — Local and hosted projects](https://supabase.com/docs/guides/local-development/local-and-hosted-projects)
 - [PostgREST — Errors](https://docs.postgrest.org/en/stable/references/errors.html)
 - [PostgreSQL 17 — Transaction isolation](https://www.postgresql.org/docs/17/transaction-iso.html)
+- [PostgreSQL 17 — CREATE FUNCTION](https://www.postgresql.org/docs/17/sql-createfunction.html)
+- [PostgreSQL 17 — Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html)

@@ -1,6 +1,7 @@
 import defaultConfig from '../config.js';
 import { createApp } from './app.js';
 import { PassoCore } from './domain/progression.js';
+import { ExerciseLibrary } from './domain/exercises.js';
 import { bindActions } from './services/actions.js';
 import { createCloudGateway } from './services/cloud.js';
 import { createSyncController } from './services/sync.js';
@@ -104,7 +105,7 @@ export function boot({ config = defaultConfig, appFactory = createApp,
           gateway = await gatewayFactory({ url: config.supabaseUrl,
             publishableKey: config.supabasePublishableKey, appUrl: config.appUrl });
           if (disposed) return;
-          sync = syncFactory({ gateway, storage, validateState: PassoCore.validateState,
+          sync = syncFactory({ gateway, storage, validateState: PassoCore.validateState, migrateState: ExerciseLibrary.migrateState,
             onStatus(status) {
               if (status.userId && status.userId !== user?.id) return;
               publish(status);
@@ -193,11 +194,11 @@ export function boot({ config = defaultConfig, appFactory = createApp,
       }
       return { message: 'Copia locale preparata per il download.' };
     }
-    if (app.hasUnsavedEditor?.()) return { message: 'Salva le modifiche alla scheda prima di sincronizzare o importare dati.' };
+    if (app.hasUnsavedEditor?.()) return { message: 'Salva o chiudi le modifiche aperte prima di sincronizzare o importare dati.' };
     if (action === 'import-local') {
       if (!loaded) throw new Error('Attendi il caricamento dell’account prima di importare dati.');
       const local = app.getGuestState();
-      if (!local || local.demo) throw new Error('Non ci sono dati personali locali da importare.');
+      if (!local) throw new Error('Non ci sono dati personali locali da importare.');
       if (!sync.change(local)) throw new Error('Importazione sospesa: esporta la copia locale e verifica lo stato della sincronizzazione.');
       app.replaceState(local, user.id);
       return { message: sync.getStatus().persisted

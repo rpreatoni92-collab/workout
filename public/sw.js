@@ -32,7 +32,7 @@ self.addEventListener('fetch', event => {
       return response;
     } catch (error) {
       if (request.mode !== 'navigate') throw error;
-      return new Response('Apri Passo online almeno una volta per renderlo disponibile sul dispositivo.',
+      return new Response('Apri IRONVALE online almeno una volta per renderlo disponibile sul dispositivo.',
         { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }
   })());

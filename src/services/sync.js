@@ -1,5 +1,5 @@
 /** Account-scoped, revision-checked document synchronization. No global listeners. */
-export function createSyncController({ gateway, storage, validateState, onRemote = () => {},
+export function createSyncController({ gateway, storage, validateState, migrateState = state => state, onRemote = () => {},
   onStatus = () => {}, debounceMs = 900, now = () => new Date().toISOString() }) {
   let current = null, generation = 0, timer = null, disposed = false;
   const memory = new Map();
@@ -10,11 +10,20 @@ export function createSyncController({ gateway, storage, validateState, onRemote
   const safeCall = (callback, value) => { try { callback(value); } catch { /* Consumer owns rendering errors. */ } };
   const clearTimer = () => { if (timer !== null) clearTimeout(timer); timer = null; };
 
-  function checked(state) {
+  function validatedCopy(state) {
     if (!state || typeof state !== 'object' || Array.isArray(state)) throw issue('invalid-state', 'Archivio non valido.');
     const errors = validateState(state);
     if (errors === false || (Array.isArray(errors) && errors.length)) throw issue('invalid-state', 'L’archivio non supera la validazione.');
     try { return clone(state); } catch { throw issue('invalid-state', 'L’archivio non è serializzabile.'); }
+  }
+  function checked(state) {
+    // Validate before migration so malformed legacy data cannot be silently repaired.
+    // Work on a copy: a failed migration must leave the provider/cache input intact.
+    const source = validatedCopy(state);
+    let migrated;
+    try { migrated = migrateState(source); }
+    catch { throw issue('invalid-state', 'Migrazione dell’archivio non riuscita. La copia originale è conservata.'); }
+    return validatedCopy(migrated);
   }
   function remoteRecord(record) {
     if (record === null) return null;

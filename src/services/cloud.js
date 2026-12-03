@@ -6,7 +6,7 @@ export function cloudError(error) {
     return Object.assign(new Error('I dati sono cambiati su un altro dispositivo. Conserva la copia locale e scegli come proseguire.'), { code: 'conflict' });
   }
   if (['invalid-state', 'PT422', '22023', '22001'].includes(error?.code) || error?.status === 422) {
-    return Object.assign(new Error('I dati non rispettano il formato previsto. Esporta una copia e controlla l’archivio.'), { code: 'invalid-state' });
+    return Object.assign(new Error('Il server non accetta questo archivio. Esporta una copia e verifica che il database sia aggiornato alla versione dell’app.'), { code: 'invalid-state' });
   }
   if (['PGRST301', 'PGRST302', '42501', 'PT401', '28000', 'unauthorized'].includes(error?.code) || error?.status === 401 || error?.status === 403) {
     return Object.assign(new Error('Accedi nuovamente per sincronizzare il tuo account.'), { code: 'unauthorized' });

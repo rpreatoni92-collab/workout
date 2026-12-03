@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import PassoCore from '../src/domain/progression.js';
+import { ExerciseLibrary } from '../src/domain/exercises.js';
 
 // Keep temporal recommendations deterministic across local runs and CI dates.
 const AS_OF = '2026-11-30T12:00:00Z';
@@ -65,6 +66,21 @@ test('Valid state passes validation',()=>assert.equal(C.validateState(state()).l
 test('Unknown primary plan is rejected',()=>{const s=state();s.profile.mainPlanId='deleted';assert.ok(C.validateState(s).length);});
 test('Malformed state returns validation errors',()=>assert.ok(C.validateState({}).length));
 test('Unknown schema version is rejected',()=>{const s=state();s.version=999;assert.ok(C.validateState(s).length);});
+test('Version two registry validation preserves legacy snapshots and progression results',()=>{
+  const legacy=progressState(),before=JSON.stringify(legacy),upgraded=ExerciseLibrary.migrateState(legacy);
+  assert.deepEqual(C.validateState(upgraded),[]);
+  assert.deepEqual(upgraded.plans,legacy.plans);assert.deepEqual(upgraded.sessions,legacy.sessions);
+  assert.deepEqual(recommendation(upgraded),recommendation(legacy));
+  assert.equal(JSON.stringify(legacy),before);
+});
+test('Version two cannot omit its personal exercise registry',()=>{
+  const invalid={...state(),version:2};
+  assert.ok(C.validateState(invalid).some(message=>message.includes('Registro esercizi')));
+});
+test('Version two rejects plan or session exercises without a registry owner',()=>{
+  const invalid=ExerciseLibrary.migrateState(progressState());invalid.exercises=[];
+  assert.ok(C.validateState(invalid).some(message=>message.includes('non è collegato')));
+});
 test('Imported complete session with unchecked sets is rejected',()=>{const s=progressState();s.sessions[0].exercises[0].actual[0].done=false;assert.ok(C.validateState(s).length);});
 test('Imported complete session with missing repetitions is rejected',()=>{const s=progressState();s.sessions[0].exercises[0].actual[0].reps=null;assert.ok(C.validateState(s).length);});
 test('Imported complete session with missing set rows is rejected',()=>{const s=progressState();s.sessions[0].exercises[0].actual.pop();assert.ok(C.validateState(s).length);});
