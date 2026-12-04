@@ -1,66 +1,12 @@
-/** Real app functions in an isolated minimal DOM; this is not a browser rendering test. */
+/** Application behavior in a minimal DOM, not browser rendering verification. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import { webcrypto } from 'node:crypto';
-import { PassoCore } from '../src/domain/progression.js';
-import { ExerciseLibrary } from '../src/domain/exercises.js';
-
-const KEY='passo-personal-v1';
-const NOW='2026-12-02T12:00:00.000Z';
-const plain=x=>JSON.parse(JSON.stringify(x));
-class TestDate extends Date {
- constructor(...args){super(...(args.length?args:[NOW]));}
- static now(){return Date.parse(NOW);}
-}
-// Resolve the production core through ESM. Only remove the app module's import/export wrapper
-// so each test gets a fresh VM and independent browser globals without a browser dependency.
-const script=fs.readFileSync(new URL('../src/app.js',import.meta.url),'utf8')
-  .replace(/^import[^\n]*;\s*$/gm,'')
-  .replace(/^export function createApp/m,'function createApp');
-function create(storage=new Map(),blocked=false,appOptions={}){
- const elements=new Map(),downloads=[],blobs=[];
- const classes=()=>({add(){},remove(){},toggle(){}});
- function element(id){return{id,_html:'',_queries:new Map(),_listeners:new Map(),textContent:'',value:'',open:false,hidden:false,style:{setProperty(){}},dataset:{},attributes:{},
-  get innerHTML(){return this._html;},set innerHTML(value){this._html=value;this._queries.clear();},
-  setAttribute(k,v){this.attributes[k]=v;},getAttribute(k){return this.attributes[k];},classList:classes(),
-  addEventListener(type,callback){if(!this._listeners.has(type))this._listeners.set(type,[]);this._listeners.get(type).push(callback);},
-  dispatchEvent(event){for(const callback of this._listeners.get(event.type)||[])callback(event);},
-  querySelectorAll(selector){
-   if(this._queries.has(selector))return this._queries.get(selector);
-   const selected=/^\[([a-z][a-z0-9-]*)\]$/.exec(selector),nodes=[];
-   if(selected)for(const match of this._html.matchAll(/<[a-zA-Z][^>]*>/g)){
-    const attributes=Object.fromEntries([...match[0].matchAll(/\b(data-[a-z0-9-]+)="([^"]*)"/g)].map(attr=>[attr[1],attr[2]]));
-    if(!Object.hasOwn(attributes,selected[1]))continue;
-    const child=element(this.id+':'+match.index);child.attributes=attributes;
-    child.dataset=Object.fromEntries(Object.entries(attributes).map(([key,value])=>[key.slice(5).replace(/-([a-z])/g,(_,letter)=>letter.toUpperCase()),value]));nodes.push(child);
-   }
-   this._queries.set(selector,nodes);return nodes;
-  },showModal(){this.open=true;},close(){if(this.open){this.open=false;this.dispatchEvent({type:'close',target:this});}},scrollIntoView(){},focus(){},click(){this.onclick?.();},remove(){},getBoundingClientRect(){return{left:0,right:100,top:0,bottom:100};}};}
- function el(id){if(!elements.has(id))elements.set(id,element(id));return elements.get(id);}
- const document={getElementById:el,querySelectorAll:()=>[],createElement:tag=>el('new-'+tag+'-'+Math.random()),documentElement:{dataset:{},style:{setProperty(){}}},body:{classList:classes(),appendChild:a=>downloads.push(a)}};
- const localStorage={getItem:k=>storage.has(k)?storage.get(k):null,setItem:(k,v)=>{if(blocked)throw Error('QuotaExceededError');storage.set(k,v);},removeItem:k=>storage.delete(k)};
- const context=vm.createContext({console,Date:TestDate,Math,JSON,Number,String,Boolean,Array,Object,Set,Map,RegExp,Error,Intl,document,localStorage,appOptions,Blob,URL:{createObjectURL:blob=>{blobs.push(blob);return'blob:test-'+blobs.length;},revokeObjectURL(){}},crypto:webcrypto,PassoCore,ExerciseLibrary,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},window:{scrollY:0,scrollTo(){},addEventListener(){}}});
- vm.runInContext(script+'\nthis.api=createApp({...appOptions,storage:localStorage});this.api.init();this.core=PassoCore;',context,{filename:'index.html'});
- return{app:context.api,core:context.core,el,storage,downloads,blobs,context};
-}
-function sampleApp(){const e=create(),fixture=e.app.testing.sample();fixture.demo=false;fixture.sessions.forEach((session,index)=>session.id='real-demo-'+index);e.app.testing.setState(fixture);return e;}
-function startSession(e,pid='p-demo',did='d-c',choices={}){e.app.start(pid,did);if(!e.app.getState().draft){for(const[index,choice]of Object.entries(choices))e.app.setPreparedChoice(Number(index),choice);e.app.beginPrepared();}assert.ok(e.app.getState().draft,'A session starts only after any required preparation is accepted');}
-function saveLibraryExercise(e,fields={}){e.app.newLibraryExercise();for(const[key,value]of Object.entries({name:'Movimento personale',variant:'Attrezzo A',sets:2,min:8,max:10,load:20,...fields}))e.app.setLibraryField(key,String(value));e.app.commitLibraryExercise();return e.app.getState().exercises.at(-1);}
-function pickLibraryExercise(e,dayIndex,id){const entries=[...e.app.getState().exercises].sort((a,b)=>a.name.localeCompare(b.name,'it')),index=entries.findIndex(entry=>entry.id===id);assert.ok(index>=0);e.app.pickPersonal(dayIndex);const button=e.el('modal').querySelectorAll('[data-pick]').find(item=>Number(item.dataset.pick)===index);assert.ok(button,'Saved exercise is selectable');button.click();}
-function changedReference(e,{stale=false,mixed=false}={}){
- const s=e.app.getState(),previous=s.sessions.find(item=>item.id==='real-demo-0'),latest=s.sessions.find(item=>item.id==='real-demo-3');
- previous.startedAt='2026-05-01T10:00:00.000Z';previous.endedAt='2026-05-01T11:00:00.000Z';previous.exercises[0].actual.forEach(row=>row.load=90);
- const date=stale?'2026-07-01':'2026-11-30';latest.startedAt=date+'T10:00:00.000Z';latest.endedAt=date+'T11:00:00.000Z';
- latest.exercises[0].sets=2;latest.exercises[0].actual=[{load:37.5,reps:7,rir:2,done:true},{load:mixed?35:37.5,reps:6,rir:3,done:true}];
- e.app.testing.setState(s);return e.app.getState();
-}
-function fillAll(e){const s=e.app.testing.getState().draft;s.exercises.forEach((x,ei)=>{e.app.setFeeling(ei,'technique','ok');x.actual.forEach((_,si)=>{e.app.setActual(ei,si,'reps',String(x.max));e.app.setActual(ei,si,'rir','2');if(['weight','assist'].includes(x.mode)&&x.load===null)e.app.setActual(ei,si,'load','20');e.app.toggleSet(ei,si);});});}
-function customPlan(e,name='La mia scheda'){e.app.testing.setState(e.app.testing.blank());e.app.edit();e.app.setEditorName(name);e.app.setExercise(0,0,'name','Movimento libero 1');e.app.setExercise(0,0,'load','37.5');for(let i=1;i<3;i++){e.app.addDay();e.app.setExercise(i,0,'name','Movimento libero '+(i+1));e.app.setExercise(i,0,'load',String(20+i));}e.app.saveEditor();return e.app.testing.getState().plans[0];}
+import {PassoCore} from '../src/domain/progression.js';
+import {ExerciseLibrary} from '../src/domain/exercises.js';
+import {create,sampleApp,startSession,saveLibraryExercise,pickLibraryExercise,changedReference,fillAll,customPlan,KEY,NOW,plain} from './helpers/ui-harness.js';
 
 
-await test('A new user starts with a valid empty personal archive and no fabricated results',()=>{const e=create(),s=e.app.getState();assert.equal(e.core.validateState(s).length,0);assert.equal(s.version,2);assert.equal(s.demo,false);assert.deepEqual(s.plans,[]);assert.deepEqual(s.sessions,[]);assert.deepEqual(s.exercises,[]);assert.equal(s.draft,null);assert.ok(e.el('screen').innerHTML.includes('Crea la mia scheda'));assert.equal(e.el('demo-alert').innerHTML,'');assert.ok(!e.el('screen').innerHTML.includes('Scheda Pincopallo'));});
+await test('A new user starts with a valid empty personal archive and no fabricated results',()=>{const e=create(),s=e.app.getState();assert.equal(e.core.validateState(s).length,0);assert.equal(s.version,3);assert.equal(s.demo,false);assert.deepEqual(s.plans,[]);assert.deepEqual(s.sessions,[]);assert.deepEqual(s.exercises,[]);assert.equal(s.draft,null);assert.ok(e.el('screen').innerHTML.includes('Crea la mia scheda'));assert.equal(e.el('demo-alert').innerHTML,'');assert.ok(!e.el('screen').innerHTML.includes('Scheda Pincopallo'));});
 await test('Home shows exactly two most recent sessions, not just two exercises',()=>{const e=sampleApp(),h=e.el('screen').innerHTML;assert.equal((h.match(/class="session-card"/g)||[]).length,2);assert.ok(h.includes("App.showSession('real-demo-5')"));assert.ok(h.includes("App.showSession('real-demo-4')"));assert.ok(!h.includes("App.showSession('real-demo-3')"));});
 await test('User can create a named three-day plan with entirely free exercise names and decimal load',()=>{const e=sampleApp(),p=customPlan(e);assert.equal(p.days.length,3);assert.equal(p.days[0].exercises[0].load,37.5);assert.equal(p.days[2].exercises[0].name,'Movimento libero 3');assert.equal(e.app.testing.getState().profile.mainPlanId,p.id);assert.equal(e.core.validateState(e.app.testing.getState()).length,0);});
 await test('Invalid editor data is rejected before saving',()=>{const e=sampleApp();e.app.testing.setState(e.app.testing.blank());e.app.edit();e.app.saveEditor();assert.equal(e.app.testing.getState().plans.length,0);assert.ok(e.el('editor-errors').innerHTML.includes('Controlla'));});
@@ -171,7 +117,7 @@ await test('The chosen latest execution supplies actual load and set count witho
  assert.equal(e.app.getState().draft,null);assert.ok(e.el('modal').innerHTML.includes('Ultima esecuzione · 2 serie'));assert.ok(e.el('modal').innerHTML.includes('37,5'));
  e.app.setPreparedChoice(0,'latest');assert.equal(e.app.getState().draft,null);e.app.beginPrepared();
  const s=e.app.getState(),ex=s.draft.exercises[0];assert.equal(ex.load,37.5);assert.equal(ex.sets,2);assert.equal(ex.actual.length,2);
- assert.deepEqual(ex.actual,[{load:37.5,reps:null,rir:null,done:false},{load:37.5,reps:null,rir:null,done:false}]);
+ assert.deepEqual(ex.actual,[{load:37.5,reps:null,rir:null,rpe:null,done:false},{load:37.5,reps:null,rir:null,rpe:null,done:false}]);
  assert.equal(ex.min,before.plans[0].days[2].exercises[0].min);assert.equal(ex.max,before.plans[0].days[2].exercises[0].max);
  assert.deepEqual(s.plans,before.plans);assert.deepEqual(s.sessions,before.sessions);assert.equal(PassoCore.validateState(s).length,0);
 });
@@ -239,7 +185,7 @@ await test('Importing a v1 backup migrates identities after confirmation and pre
  legacy.sessions.forEach((session,index)=>session.id='real-import-'+index);const source=JSON.stringify(legacy),before=e.app.getState();
  await e.app.testing.onImport({size:source.length,text:async()=>JSON.stringify({format:'passo-backup',version:1,state:legacy})});
  assert.deepEqual(e.app.getState(),before);e.el('modal-confirm').click();const migrated=e.app.getState();
- assert.equal(migrated.version,2);assert.equal(migrated.exercises.length,9);assert.deepEqual(migrated.plans,legacy.plans);assert.deepEqual(migrated.sessions,legacy.sessions);
+ assert.equal(migrated.version,3);assert.equal(migrated.exercises.length,9);assert.deepEqual(migrated.plans,legacy.plans);assert.deepEqual(migrated.sessions,legacy.sessions);
  assert.equal(JSON.stringify(legacy),source);assert.equal(PassoCore.validateState(migrated).length,0);assert.deepEqual(create(e.storage).app.getState(),migrated);
 });
 
@@ -260,7 +206,7 @@ await test('Library numeric errors never persist and changing prepared set count
  e.app.setLibraryField('sets','2');e.app.setLibraryField('load','-1');e.app.commitLibraryExercise();assert.equal(e.app.getState().exercises.length,0);
  e.app.setLibraryField('load','12.5');e.app.commitLibraryExercise();const entry=e.app.getState().exercises[0];assert.equal(entry.load,12.5);
  e.app.edit();e.app.setEditorName('Controllo serie');e.app.removeExercise(0,0);pickLibraryExercise(e,0,entry.id);e.app.saveEditor();const p=e.app.getState().plans[0];startSession(e,p.id,p.days[0].id);
- e.app.addSet(0);let ex=e.app.getState().draft.exercises[0];assert.equal(ex.sets,3);assert.equal(ex.actual.length,3);assert.deepEqual(ex.actual[2],{load:12.5,reps:null,rir:null,done:false});
+ e.app.addSet(0);let ex=e.app.getState().draft.exercises[0];assert.equal(ex.sets,3);assert.equal(ex.actual.length,3);assert.deepEqual(ex.actual[2],{load:12.5,reps:null,rir:null,rpe:null,done:false});
  e.app.setActual(0,2,'reps','8');e.app.removeSet(0);assert.equal(e.app.getState().draft.exercises[0].actual.length,3);
  e.app.setActual(0,2,'reps','');e.app.removeSet(0);ex=e.app.getState().draft.exercises[0];assert.equal(ex.sets,2);assert.equal(ex.actual.length,2);
  assert.equal(PassoCore.validateState(e.app.getState()).length,0);
@@ -300,7 +246,7 @@ await test('Free exercises preserve per-dumbbell units and timed exercises clear
  for(const[key,value]of Object.entries({'new-ex-name':'Distensioni personali','new-ex-sets':'2','new-ex-min':'8','new-ex-max':'10','new-ex-load':'16','new-ex-mode':'weight','new-ex-unit':'kg-each','new-ex-variant':'Due manubri'}))e.el(key).value=value;
  e.app.commitFreeExercise();let s=e.app.getState();
  assert.equal(s.draft.exercises[0].unit,'kg-each');assert.equal(s.exercises[0].unit,'kg-each');
- assert.deepEqual(s.draft.exercises[0].actual,[{load:16,reps:null,rir:null,done:false},{load:16,reps:null,rir:null,done:false}]);
+ assert.deepEqual(s.draft.exercises[0].actual,[{load:16,reps:null,rir:null,rpe:null,done:false},{load:16,reps:null,rir:null,rpe:null,done:false}]);
  e.app.addFreeExercise();
  for(const[key,value]of Object.entries({'new-ex-name':'Tenuta personale a tempo','new-ex-sets':'2','new-ex-min':'30','new-ex-max':'45','new-ex-load':'70','new-ex-mode':'time','new-ex-unit':'kg-each','new-ex-variant':'Anelli'}))e.el(key).value=value;
  e.app.setFreeMode('time');assert.equal(e.el('new-ex-load').value,'');assert.equal(e.el('new-ex-load').disabled,true);
@@ -311,9 +257,10 @@ await test('Free exercises preserve per-dumbbell units and timed exercises clear
  assert.equal(PassoCore.validateState(s).length,0);
 });
 
-await test('Account loading blocks editing even with an existing snapshot, while synced and offline states remain usable',()=>{
- const e=create(),before=e.app.getState(),user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',email:'account@example.invalid'};
- e.app.setAccount({enabled:true,ready:true,user,loaded:true,phase:'loading'});assert.equal(e.el('screen').inert,true);
+await test('Initial profile loading blocks editing while a cached refresh and offline state remain usable',()=>{
+ const e=create(),before=e.app.getState(),user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'};
+ e.app.setAccount({enabled:true,ready:true,user,selectedProfileId:user.id,loaded:false,phase:'loading'});assert.equal(e.el('screen').inert,true);
+ e.app.setAccount({loaded:true,phase:'loading'});assert.equal(e.el('screen').inert,false);
  e.app.setAccount({phase:'synced'});assert.equal(e.el('screen').inert,false);
  e.app.setAccount({phase:'offline'});assert.equal(e.el('screen').inert,false);
  assert.deepEqual(e.app.getState(),before);

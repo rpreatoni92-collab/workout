@@ -1,200 +1,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot } from '../src/main.js';
+import Training from '../src/domain/training.js';
 import { createSyncController } from '../src/services/sync.js';
-
-const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
-const snapshot = name => ({ version: 1, demo: false, profile: { name, mainPlanId: null }, plans: [], sessions: [], draft: null });
-const currentSnapshot = name => ({ ...snapshot(name), version: 2, exercises: [] });
-const user = id => ({ id, user_metadata: { full_name: `Atleta ${id[0]}` } });
-const row = (name, revision = 1) => ({ state: snapshot(name), revision, updated_at: '2026-11-30T12:00:00Z' });
-const cloud = { supabaseUrl: 'https://example.supabase.co', supabasePublishableKey: 'sb_publishable_test', appUrl: 'https://example.test/' };
-function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
-
-function fixture(t, { config = cloud, initialUser = null, initialRows = {}, verify = null, beforeRead = null, offline = false } = {}) {
-  const guest = snapshot('Archivio ospite personale');
-  const guestBytes = JSON.stringify(guest);
-  const values = new Map([['passo-personal-v1', guestBytes]]);
-  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) };
-  const rows = new Map(Object.entries(initialRows).map(([id, record]) => [id, clone(record)]));
-  const calls = [], subscribed = deferred(), watchers = [];
-  let state = clone(guest), scope = 'guest', authUser = initialUser, authListener, account = {}, options, factoryCalls = 0;
-  const app = {
-    init() {},
-    setAccount(next) {
-      account = clone(next);
-      for (const watcher of watchers.splice(0)) {
-        if (watcher.predicate(account)) watcher.resolve(clone(account));
-        else watchers.push(watcher);
-      }
-    },
-    replaceState(next, nextScope) { state = clone(next); scope = nextScope; },
-    newState: () => snapshot(''),
-    restoreGuest() { state = JSON.parse(storage.getItem('passo-personal-v1')); scope = 'guest'; },
-    getGuestState: () => JSON.parse(storage.getItem('passo-personal-v1')),
-    getState: () => clone(state), getScope: () => scope,
-    closeModal() {}, authDialog() {}, notify() {}, hasUnsavedEditor: () => false
-  };
-  const gateway = {
-    async getUser() { return verify ? verify.promise : authUser; },
-    onAuth(listener) { authListener = listener; subscribed.resolve(); return () => { authListener = null; }; },
-    async signIn() { authUser = user(A); return { user: authUser, session: { user: authUser } }; },
-    async signOut() { authUser = null; },
-    async readState(id) {
-      calls.push({ type: 'read', id });
-      if (beforeRead) await beforeRead(id);
-      if (offline) throw Object.assign(new Error('Offline'), { code: 'network' });
-      return clone(rows.get(id) ?? null);
-    },
-    async writeState(next, expectedRevision) {
-      calls.push({ type: 'write', id: authUser?.id, state: clone(next), expectedRevision });
-      const current = rows.get(authUser?.id);
-      if ((current?.revision ?? 0) !== expectedRevision) throw Object.assign(new Error('Conflict'), { code: 'conflict' });
-      const saved = { state: clone(next), revision: expectedRevision + 1, updated_at: '2026-11-30T12:00:00Z' };
-      rows.set(authUser.id, saved); return clone(saved);
-    }
-  };
-  const eventTarget = () => ({ addEventListener() {}, removeEventListener() {} });
-  const result = boot({ config, storage, document: eventTarget(), window: eventTarget(),
-    appFactory: value => { options = value; return app; },
-    gatewayFactory: async () => { factoryCalls += 1; return gateway; },
-    syncFactory: value => createSyncController({ ...value, debounceMs: 60000 }),
-    bind: () => () => {}, download() {}
-  });
-  t.after(() => result.dispose());
-  return { ...result, guest, guestBytes, storage, rows, calls, subscribed,
-    options: () => options, factoryCalls: () => factoryCalls,
-    emit(event, nextUser) { authUser = nextUser; authListener(event, nextUser ? { user: nextUser } : null); },
-    waitAccount(predicate) {
-      if (predicate(account)) return Promise.resolve(clone(account));
-      return new Promise(resolve => watchers.push({ predicate, resolve }));
-    }
-  };
+import { createProfileStore, DEVICE_KEY, LEGACY_KEY, profileKey } from '../src/services/profiles.js';
+const copy=v=>v==null?v:JSON.parse(JSON.stringify(v));
+const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};};
+const flush=()=>new Promise(resolve=>setTimeout(resolve,5));
+const stamp='2026-12-03T12:00:00Z';
+const userA={id:'device-A'},userB={id:'device-B'};
+const club=(prefix='c')=>({id:prefix,name:'Crew',profiles:['iron','wolf','eagle','bull'].map((avatar,i)=>({id:prefix+'-'+(i+1),name:'Atleta '+(i+1),avatar,slot:i+1}))});
+const row=(name,revision=1)=>({state:Training.blankState(name),revision,updated_at:stamp});
+function memory(initial={}){const map=new Map(Object.entries(initial));return{getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k),map};}
+function fixture(t,opts={}){
+  const storage=opts.storage||memory({[LEGACY_KEY]:JSON.stringify(Training.blankState('Vecchio archivio'))});
+  const store=createProfileStore(storage);store.initialize();
+  if(opts.cachedClub){store.setClub(opts.cachedClub);if(opts.selected)store.select(opts.selected);}
+  for(const [id,value]of Object.entries(opts.cache||{}))storage.setItem('passo:account:'+id,JSON.stringify(value));
+  let authUser=opts.user||null,remoteClub=opts.remoteClub||null,offline=Boolean(opts.offline),authListener,options,state=Training.blankState(),scope='guest',account={},factoryCalls=0,opened=0,unsaved=false,replacements=0;
+  const rows=new Map(Object.entries(opts.rows||{})),calls=[],downloads=[];
+  const app={init(){const raw=storage.getItem(LEGACY_KEY);if(raw)try{state=Training.migrateState(JSON.parse(raw));}catch{}},
+    setAccount(next){account=copy(next);},replaceState(next,id){state=copy(next);scope=id;replacements++;},getState:()=>copy(state),getScope:()=>scope,
+    getGuestState:()=>JSON.parse(storage.getItem(LEGACY_KEY)),hasUnsavedEditor:()=>unsaved,openProfiles(){opened++;},notify(){},setUpdateStatus(){},dispose(){},
+    renameCurrentProfile(name){state.profile.name=name;options.onChange(copy(state));}};
+  const gateway={onAuth(callback){authListener=callback;return()=>{authListener=null;};},getUser:async()=>opts.verify?opts.verify.promise:authUser,
+    ensureDevice:async()=>{authUser||=userA;return authUser;},getClub:async()=>{if(opts.getClub)return copy(await opts.getClub());if(opts.beforeClub)await opts.beforeClub();if(offline)throw Object.assign(new Error('Offline'),{code:'network'});return copy(remoteClub);},
+    createClub:async()=>{remoteClub=club();return copy(remoteClub);},joinClub:async()=>{remoteClub=club();return copy(remoteClub);},renameProfile:async(id,name,avatar)=>{const p=remoteClub.profiles.find(p=>p.id===id);p.name=name;p.avatar=avatar;return copy(remoteClub);},
+    createInvite:async()=>({code:'a'.repeat(40),expiresAt:stamp}),readLegacyState:async()=>opts.legacy||null,
+    forProfile:id=>({readState:async()=>{calls.push({type:'read',id});if(opts.beforeRead)await opts.beforeRead(id);if(offline)throw Object.assign(new Error('Offline'),{code:'network'});return copy(rows.get(id)??null);},
+      writeState:async(next,revision)=>{calls.push({type:'write',id,state:copy(next),revision});if(opts.beforeWrite)await opts.beforeWrite(id);if(offline)throw Object.assign(new Error('Offline'),{code:'network'});const old=rows.get(id);if((old?.revision||0)!==revision)throw Object.assign(new Error('Conflict'),{code:'conflict'});const result={state:copy(next),revision:revision+1,updated_at:stamp};rows.set(id,result);return copy(result);}})};
+  const eventTarget=()=>{const listeners=new Map();return{visibilityState:'visible',addEventListener(name,fn){listeners.set(name,fn);},removeEventListener(name){listeners.delete(name);},fire(name){listeners.get(name)?.();}};};
+  const doc=eventTarget(),win=eventTarget();
+  const result=boot({config:opts.local?{supabaseUrl:'',supabasePublishableKey:'',appUrl:''}:{supabaseUrl:'https://example.supabase.co',supabasePublishableKey:'sb_publishable_test',appUrl:''},storage,document:doc,window:win,navigator:{},
+    appFactory:input=>{options=input;return app;},gatewayFactory:async()=>{factoryCalls++;if(opts.sdkFailure)throw Object.assign(new Error('SDK unavailable'),{code:'network'});return gateway;},
+    syncFactory:input=>createSyncController({...input,debounceMs:60000}),bind:()=>()=>{},download:(...args)=>downloads.push(args),updatesFactory:()=>({register:async()=>{},check:async()=>{},apply:async()=>{},dispose(){}})});
+  t.after(()=>result.dispose());return{...result,storage,store,rows,calls,downloads,doc,win,replacements:()=>replacements,options:()=>options,account:()=>account,factoryCalls:()=>factoryCalls,opened:()=>opened,setOffline:v=>{offline=v;},setUnsaved:v=>{unsaved=v;},
+    async emit(event,user,nextClub=remoteClub){authUser=user;remoteClub=nextClub;authListener?.(event,user?{user}:null);await flush();},edit(name){state.profile.name=name;return options.onChange(copy(state));}};
 }
 
-test('Local boot preserves the guest archive without loading the cloud SDK', async t => {
-  const f = fixture(t, { config: { supabaseUrl: '', supabasePublishableKey: '', appUrl: '' } });
-  await f.ready;
-  assert.equal(f.factoryCalls(), 0);
-  assert.equal(f.app.getScope(), 'guest');
-  assert.deepEqual(f.app.getState(), f.guest);
-  assert.equal(f.getAccount().user, null);
-  assert.equal(f.options().cloudEnabled, false);
-});
+test('first local launch offers four profiles and preserves legacy archive without SDK',async t=>{const f=fixture(t,{local:true});await f.ready;assert.equal(f.factoryCalls(),0);assert.equal(f.opened(),1);assert.equal(f.getAccount().club.profiles.length,4);const first=f.getAccount().club.profiles[0];await f.handleAccountAction('select-profile',{id:first.id});assert.equal(f.app.getState().profile.name,'Vecchio archivio');assert.equal(f.getAccount().loaded,true);assert.equal(JSON.parse(f.storage.getItem(LEGACY_KEY)).profile.name,'Vecchio archivio');});
+test('local profile switch remembers independent archives and selected avatar',async t=>{const f=fixture(t,{local:true});await f.ready;const[a,b]=f.getAccount().club.profiles;await f.handleAccountAction('select-profile',{id:a.id});f.edit('Archivio A');await f.handleAccountAction('select-profile',{id:b.id});f.edit('Archivio B');await f.handleAccountAction('select-profile',{id:a.id});assert.equal(f.app.getState().profile.name,a.name);assert.equal(JSON.parse(f.storage.getItem(profileKey(b.id))).profile.name,'Archivio B');assert.equal(JSON.parse(f.storage.getItem(DEVICE_KEY)).selectedProfileId,a.id);});
+test('cached cloud profile loads offline even when SDK cannot load and accepts retained edits',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:c.profiles[0].id,sdkFailure:true,cache:{[c.profiles[0].id]:{...row('Archivio offline',3),dirty:false}}});await f.ready;assert.equal(f.app.getState().profile.name,'Archivio offline');assert.equal(f.getAccount().loaded,true);assert.equal(f.edit('Modifica offline'),true);assert.equal(JSON.parse(f.storage.getItem('passo:account:c-1')).state.profile.name,'Modifica offline');assert.equal(f.calls.filter(c=>c.type==='write').length,0);});
+test('first cloud read offline cannot upload blank data over existing remote archive',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,offline:true,rows:{'c-1':row('Da conservare',6)}});await f.ready;assert.equal(f.getAccount().loaded,false);assert.equal(f.edit('Prematuro'),false);await assert.rejects(f.handleAccountAction('import-local'),/Attendi/);assert.equal(f.calls.filter(c=>c.type==='write').length,0);assert.equal(f.rows.get('c-1').state.profile.name,'Da conservare');});
+test('cloud profiles load separately and selection never automatically imports guest data',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,rows:{'c-1':row('A'), 'c-2':row('B')}});await f.ready;assert.equal(f.app.getState().profile.name,'A');await f.handleAccountAction('select-profile',{id:'c-2'});assert.equal(f.app.getState().profile.name,'B');assert.equal(f.calls.filter(c=>c.type==='write').length,0);assert.equal(f.account().deviceUserId,userA.id);});
+test('late profile read cannot replace a newer selection',async t=>{const wait=deferred(),started=deferred(),c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,rows:{'c-1':row('A'),'c-2':row('B'),'c-3':row('C')},beforeRead:async id=>{if(id==='c-2'){started.resolve();await wait.promise;}}});await f.ready;const b=f.handleAccountAction('select-profile',{id:'c-2'});await started.promise;assert.equal(f.getAccount().loaded,false);assert.ok(!JSON.stringify(f.app.getState()).includes('"A"'));await f.handleAccountAction('select-profile',{id:'c-3'});wait.resolve();await b;assert.equal(f.app.getState().profile.name,'C');assert.equal(f.getAccount().selected.id,'c-3');});
+test('switch awaits dirty save so returning does not create false revision conflict',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,rows:{'c-1':row('A'),'c-2':row('B')}});await f.ready;f.edit('A aggiornata');await f.handleAccountAction('select-profile',{id:'c-2'});await f.handleAccountAction('select-profile',{id:'c-1'});assert.equal(f.app.getState().profile.name,'A aggiornata');assert.equal(f.getAccount().phase,'synced');assert.equal(f.rows.get('c-1').revision,2);});
+test('new authentication event wins over delayed initial getUser',async t=>{const verify=deferred(),c=club(),other=club('d'),f=fixture(t,{cachedClub:c,selected:'c-1',verify,remoteClub:c,rows:{'c-1':row('A'),'d-1':row('B')}});await flush();await f.emit('SIGNED_IN',userB,other);assert.equal(f.getAccount().deviceUser.id,userB.id);assert.equal(f.getAccount().club.id,'d');verify.resolve(userA);await f.ready;assert.equal(f.getAccount().deviceUser.id,userB.id);assert.equal(f.getAccount().club.id,'d');assert.equal(f.getAccount().loaded,false);});
+test('lost authorization preserves cached profile and dirty offline edits',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,rows:{'c-1':row('A')}});await f.ready;await f.emit('SIGNED_OUT',null);assert.equal(f.getAccount().loaded,true);assert.equal(f.edit('Da conservare offline'),true);await f.handleAccountAction('sync');assert.equal(f.app.getState().profile.name,'Da conservare offline');assert.equal(JSON.parse(f.storage.getItem('passo:account:c-1')).dirty,true);assert.equal(f.rows.get('c-1').state.profile.name,'A');});
+test('creating a group copies only selected local athlete after confirming empty remote',async t=>{const f=fixture(t);await f.ready;const p=f.getAccount().club.profiles[1];await f.handleAccountAction('select-profile',{id:p.id});f.edit('Secondo atleta');await f.handleAccountAction('create-group',{name:'Crew'});assert.equal(f.getAccount().selected.id,'c-2');assert.equal(f.rows.get('c-2').state.profile.name,'Secondo atleta');assert.equal(f.rows.has('c-1'),false);assert.ok(f.storage.getItem(profileKey(p.id)));});
+test('unsaved editor blocks profile switch and group creation',async t=>{const f=fixture(t,{local:true});await f.ready;f.setUnsaved(true);await assert.rejects(f.handleAccountAction('select-profile',{id:f.getAccount().club.profiles[0].id}),/Salva/);await assert.rejects(f.handleAccountAction('create-group'),/Salva/);});
+test('corrupt local profile remains unloaded, immutable and exportable as original bytes',async t=>{const storage=memory(),store=createProfileStore(storage),p=store.initialize().localClub.profiles[0];store.select(p.id);storage.setItem(profileKey(p.id),'{broken');const f=fixture(t,{local:true,storage});await f.ready;assert.equal(f.getAccount().loaded,false);assert.equal(f.edit('No overwrite'),false);await f.handleAccountAction('export-local');assert.equal(f.downloads[0][1],'{broken');assert.equal(f.downloads[0][2],true);assert.equal(storage.getItem(profileKey(p.id)),'{broken');});
+test('an auth lookup error does not discard a valid cached profile',async t=>{const verify=deferred(),c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',verify,cache:{'c-1':{...row('Offline verificato',2),dirty:false}}});verify.reject(Object.assign(new Error('Session expired'),{code:'unauthorized'}));await f.ready;assert.equal(f.getAccount().loaded,true);assert.equal(f.app.getState().profile.name,'Offline verificato');assert.equal(f.getAccount().connectionError.code,'unauthorized');});
 
-test('Login loads the account archive; guest data is uploaded only after explicit import', async t => {
-  const f = fixture(t, { initialRows: { [A]: row('Archivio cloud A', 4) } });
-  await f.ready;
-  await f.handleAccountAction('sign-in', { email: 'a@example.test', password: 'test-password' });
-  assert.equal(f.app.getScope(), A);
-  assert.deepEqual(f.app.getState(), currentSnapshot('Archivio cloud A'));
-  assert.equal(f.getAccount().loaded, true);
-  assert.equal(f.calls.filter(call => call.type === 'write').length, 0);
-  assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
-  await f.handleAccountAction('import-local');
-  await f.handleAccountAction('sync');
-  assert.deepEqual(f.rows.get(A).state, { ...f.guest, version: 2, exercises: [] });
-  assert.equal(f.calls.find(call => call.type === 'write').expectedRevision, 4);
-  assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
-});
+test('an older club response cannot restore the club of a previous auth identity',async t=>{const wait=deferred(),started=deferred(),c=club(),d=club('d');let count=0;const f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,getClub:async()=>{count++;if(count===1){started.resolve();return wait.promise;}return d;},rows:{'c-1':row('A')}});await started.promise;await f.emit('SIGNED_IN',userB,d);assert.equal(f.getAccount().club.id,'d');wait.resolve(c);await f.ready;assert.equal(f.getAccount().club.id,'d');assert.equal(f.getAccount().deviceUser.id,userB.id);});
+test('an offline edit synchronizes after access retry without a password flow',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,rows:{'c-1':row('A')},offline:true,cache:{'c-1':{...row('A'),dirty:false}}});await f.ready;assert.equal(f.edit('Modifica da inviare'),true);f.setOffline(false);await f.handleAccountAction('retry-access');assert.equal(f.rows.get('c-1').state.profile.name,'Modifica da inviare');assert.equal(f.rows.get('c-1').revision,2);assert.equal(f.getAccount().phase,'synced');});
+test('local drafts survive switching while each other profile has a separate blank archive',async t=>{const f=fixture(t,{local:true});await f.ready;const[a,b]=f.getAccount().club.profiles;await f.handleAccountAction('select-profile',{id:a.id});const state=f.app.getState();state.draft={id:'draft1',planId:null,dayId:null,planName:'Libero',dayName:'Oggi',startedAt:stamp,endedAt:null,status:'draft',advance:false,exercises:[],clock:{accumulatedMs:12000,runningSince:stamp,stoppedAt:null},restUntil:null,note:'Riprendi da qui'};assert.equal(f.options().onChange(state),true);await f.handleAccountAction('select-profile',{id:b.id});assert.equal(f.app.getState().draft,null);await f.handleAccountAction('select-profile',{id:a.id});assert.deepEqual(f.app.getState().draft,state.draft);});
 
-test('Account changes clear the previous view before reading and logout restores the guest archive', async t => {
-  const readingB = deferred(), releaseB = deferred();
-  const f = fixture(t, { initialUser: user(A), initialRows: { [A]: row('Privato A'), [B]: row('Privato B') },
-    beforeRead: async id => { if (id === B) { readingB.resolve(); await releaseB.promise; } }
-  });
-  await f.ready;
-  assert.deepEqual(f.app.getState(), currentSnapshot('Privato A'));
-  f.emit('SIGNED_IN', user(B)); await readingB.promise;
-  assert.equal(f.app.getScope(), B);
-  assert.equal(f.getAccount().loaded, false);
-  assert.ok(!JSON.stringify(f.app.getState()).includes('Privato A'));
-  releaseB.resolve(); await f.waitAccount(value => value.user?.id === B && value.loaded);
-  assert.deepEqual(f.app.getState(), currentSnapshot('Privato B'));
-  await f.handleAccountAction('sign-out');
-  assert.equal(f.getAccount().user, null);
-  assert.equal(f.app.getScope(), 'guest');
-  assert.deepEqual(f.app.getState(), f.guest);
-  assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
-});
-
-test('A newer authentication event wins over a delayed initial getUser response', async t => {
-  const verify = deferred();
-  const f = fixture(t, { verify, initialRows: { [A]: row('Vecchio account A'), [B]: row('Account attuale B') } });
-  await f.subscribed.promise;
-  f.emit('SIGNED_IN', user(B));
-  await f.waitAccount(value => value.user?.id === B && value.loaded);
-  verify.resolve(user(A)); await f.ready;
-  assert.equal(f.getAccount().user.id, B);
-  assert.equal(f.app.getScope(), B);
-  assert.deepEqual(f.app.getState(), currentSnapshot('Account attuale B'));
-  assert.ok(!f.calls.some(call => call.type === 'read' && call.id === A));
-});
-
-test('First account access offline remains unloaded and cannot overwrite cloud data with a blank archive', async t => {
-  const f = fixture(t, { initialUser: user(A), initialRows: { [A]: row('Remoto da conservare', 6) }, offline: true });
-  await f.ready;
-  assert.equal(f.getAccount().loaded, false);
-  assert.equal(f.getAccount().phase, 'offline');
-  assert.equal(f.options().onChange(snapshot('Modifica prematura')), false);
-  await assert.rejects(f.handleAccountAction('import-local'), /Attendi il caricamento/);
-  await f.handleAccountAction('sync');
-  assert.equal(f.calls.filter(call => call.type === 'write').length, 0);
-  assert.deepEqual(f.rows.get(A).state, snapshot('Remoto da conservare'));
-  assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
-});
-
-test('Successful sign-in to the same account clears an authorization error and synchronizes retained edits', async t => {
-  let unauthorized = false;
-  const f = fixture(t, { initialUser: user(A), initialRows: { [A]: row('Versione iniziale') },
-    beforeRead: async () => { if (unauthorized) throw Object.assign(new Error('Session expired'), { code: 'unauthorized' }); }
-  });
-  await f.ready;
-  const pending = snapshot('Modifiche da conservare');
-  f.app.replaceState(pending, A);
-  assert.equal(f.options().onChange(pending), true);
-  unauthorized = true;
-  await f.handleAccountAction('sync');
-  assert.equal(f.getAccount().error.code, 'unauthorized');
-  assert.deepEqual(f.rows.get(A).state, snapshot('Versione iniziale'));
-  unauthorized = false;
-  await f.handleAccountAction('sign-in', { email: 'a@example.test', password: 'test-password' });
-  assert.equal(f.getAccount().phase, 'synced');
-  assert.equal(f.getAccount().error, null);
-  assert.equal(f.getAccount().loaded, true);
-  assert.equal(f.app.getScope(), A);
-  assert.deepEqual(f.app.getState(), { ...pending, version: 2, exercises: [] });
-  assert.deepEqual(f.rows.get(A).state, { ...pending, version: 2, exercises: [] });
-  assert.equal(f.rows.get(A).revision, 2);
-  assert.equal(f.storage.getItem('passo-personal-v1'), f.guestBytes);
-});
-
-test('Main migrates legacy exercise archives independently for each account without uploading guest data', async t => {
-  function legacy(id, name) {
-    const ex={id:`ex-${id}`,key:`manual-${id}`,name,variant:'',sets:3,min:8,max:12,load:20,mode:'weight',unit:'kg-total',step:1,rir:2,rest:90,note:''};
-    return {...snapshot(`Utente ${id}`),plans:[{id:`plan-${id}`,name:`Scheda ${id}`,revision:2,days:[{id:`day-${id}`,name:'Giorno 1',exercises:[ex]}]}]};
-  }
-  const legacyA=legacy('a','Panca privata A'),legacyB=legacy('b','Rematore privato B');
-  const f=fixture(t,{initialUser:user(A),initialRows:{
-    [A]:{state:legacyA,revision:4,updated_at:'2026-11-30T12:00:00Z'},
-    [B]:{state:legacyB,revision:6,updated_at:'2026-11-30T12:00:00Z'}
-  }});
-  await f.ready;
-  assert.equal(f.app.getState().version,2);
-  assert.deepEqual(f.app.getState().plans,legacyA.plans);
-  assert.deepEqual(f.app.getState().exercises.map(ex=>ex.aliases),[['manual-a']]);
-  f.emit('SIGNED_IN',user(B));await f.waitAccount(value=>value.user?.id===B&&value.loaded);
-  assert.equal(f.app.getScope(),B);assert.equal(f.app.getState().version,2);
-  assert.deepEqual(f.app.getState().plans,legacyB.plans);
-  assert.deepEqual(f.app.getState().exercises.map(ex=>ex.aliases),[['manual-b']]);
-  assert.ok(!JSON.stringify(f.app.getState()).includes('Panca privata A'));
-  const cacheA=JSON.parse(f.storage.getItem(`passo:account:${A}`));
-  const cacheB=JSON.parse(f.storage.getItem(`passo:account:${B}`));
-  assert.equal(cacheA.state.version,2);assert.equal(cacheB.state.version,2);
-  assert.deepEqual(cacheA.state.plans,legacyA.plans);assert.deepEqual(cacheB.state.plans,legacyB.plans);
-  assert.deepEqual(f.rows.get(A).state,legacyA);assert.deepEqual(f.rows.get(B).state,legacyB);
-  assert.equal(f.calls.filter(call=>call.type==='write').length,0);
-  assert.equal(f.storage.getItem('passo-personal-v1'),f.guestBytes);
-});
+test('semantically identical remote JSON with reordered keys does not replace the visible view',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,rows:{'c-1':row('A')}});await f.ready;const count=f.replacements(),before=f.app.getState();function reorder(value){if(Array.isArray(value))return value.map(reorder);if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).reverse().map(key=>[key,reorder(value[key])]));return value;}f.rows.set('c-1',{...f.rows.get('c-1'),state:reorder(before)});await f.handleAccountAction('sync');assert.deepEqual(f.app.getState(),before);assert.equal(f.replacements(),count);});
+test('online and visibility events flush an active workout without fetching over the current view',async t=>{const c=club(),f=fixture(t,{cachedClub:c,selected:'c-1',user:userA,remoteClub:c,rows:{'c-1':row('A')}});await f.ready;const next=f.app.getState();next.draft={id:'workout-live',planId:null,dayId:null,planName:'Libero',dayName:'In corso',startedAt:stamp,endedAt:null,status:'draft',advance:false,exercises:[],clock:{accumulatedMs:0,runningSince:stamp,stoppedAt:null},note:'Prima modifica'};f.app.replaceState(next,'c-1');assert.equal(f.options().onChange(next),true);const reads=f.calls.filter(c=>c.type==='read').length,replacements=f.replacements();f.win.fire('online');await flush();assert.equal(f.calls.filter(c=>c.type==='read').length,reads);assert.equal(f.replacements(),replacements);assert.equal(f.rows.get('c-1').state.draft.note,'Prima modifica');const updated=f.app.getState();updated.draft.note='Seconda modifica';f.app.replaceState(updated,'c-1');assert.equal(f.options().onChange(updated),true);f.doc.fire('visibilitychange');await flush();assert.equal(f.calls.filter(c=>c.type==='read').length,reads);assert.equal(f.rows.get('c-1').state.draft.note,'Seconda modifica');assert.equal(f.app.getState().draft.id,'workout-live');});

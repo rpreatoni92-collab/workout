@@ -51,6 +51,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Verify the complete database release
+        run: node scripts/check-database.mjs
       - name: Set up the Supabase CLI
         uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:

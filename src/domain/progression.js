@@ -238,6 +238,7 @@ export const PassoCore = (() => {
     numberCheck(ex.load, `${label}, carico`, errors, { max: 2000, nullable: true });
     numberCheck(ex.step, `${label}, incremento`, errors, { min: 0, max: 100, exclusiveMin: true });
     numberCheck(ex.rir, `${label}, RIR`, errors, { min: 0, max: 10 });
+    if (ex.targetRPE !== undefined) numberCheck(ex.targetRPE, `${label}, RPE obiettivo`, errors, {min:0,max:10,nullable:true});
     numberCheck(ex.rest, `${label}, recupero`, errors, { min: 0, max: 1800 });
     if (!MODES.includes(ex.mode)) errors.push(`${label}: modalità sconosciuta.`);
     if (!UNITS.includes(ex.unit)) errors.push(`${label}: unità sconosciuta.`);
@@ -256,6 +257,10 @@ export const PassoCore = (() => {
       numberCheck(row.load, `${rowLabel}, carico`, errors, { max: 2000, nullable: true });
       numberCheck(row.reps, `${rowLabel}, ripetizioni/secondi`, errors, { min: 0, max: 1000, integer: true, nullable: true });
       numberCheck(row.rir, `${rowLabel}, RIR`, errors, { min: 0, max: 10, nullable: true });
+      if (row.rpe !== undefined) numberCheck(row.rpe, `${rowLabel}, RPE`, errors, { min: 0, max: 10, nullable: true });
+      if (row.note !== undefined) stringCheck(row.note, `${rowLabel}, note`, errors, { empty: true, max: 10000 });
+      if (row.effortSource !== undefined && !['rpe', 'legacy-rir'].includes(row.effortSource)) errors.push(`${rowLabel}: origine dello sforzo non valida.`);
+      if (row.effortSource === 'rpe' && finite(row.rpe) && (!finite(row.rir) || Math.abs(row.rir - (10 - row.rpe)) > 1e-8)) errors.push(`${rowLabel}: RPE e valore derivato non coerenti.`);
       if (typeof row.done !== 'boolean') errors.push(`${rowLabel}: il completamento deve essere vero o falso.`);
       if (row.done === true && !finite(row.reps)) errors.push(`${rowLabel}: una serie eseguita richiede ripetizioni o secondi numerici.`);
       if (row.done === true && ['weight', 'assist'].includes(ex.mode) && !finite(row.load)) errors.push(`${rowLabel}: una serie eseguita con carico o assistenza richiede un carico numerico.`);
@@ -322,10 +327,68 @@ export const PassoCore = (() => {
     }
   }
 
+
+  function validateV3(state, errors) {
+    const prefs = state.profile?.preferences;
+    if (prefs !== undefined && !record(prefs)) errors.push('Profilo: preferenze non valide.');
+    if (record(prefs)) {
+      const enums = { theme: ['auto','dark','light'], goal: ['strength','hypertrophy','endurance','maintenance','toning','fat_loss'], progressionMode: ['gradual','balanced','dynamic','custom'], experience: ['beginner','intermediate','advanced'], anatomy: ['male','female'] };
+      for (const [field, values] of Object.entries(enums)) if (prefs[field] !== undefined && !values.includes(prefs[field])) errors.push(`Preferenze: ${field} non valido.`);
+      for (const [field,min,max,integer] of [['frequency',1,7,true],['qualifyingSessions',1,6,true],['targetRpe',1,10,false],['duration',15,180,true]]) if (prefs[field] !== undefined) numberCheck(prefs[field], `Preferenze, ${field}`, errors, {min,max,integer});
+      if (prefs.restTimer !== undefined && typeof prefs.restTimer !== 'boolean') errors.push('Preferenze: timer recupero non valido.');
+      for (const field of ['equipment','priorities']) if (prefs[field] !== undefined && (!Array.isArray(prefs[field]) || prefs[field].length > 30 || prefs[field].some(value => typeof value !== 'string' || value.length > 100))) errors.push(`Preferenze: ${field} non valido.`);
+    }
+    if (!Array.isArray(state.body)) errors.push('Corpo: elenco misurazioni mancante.');
+    else {
+      if (state.body.length > 10000) errors.push('Corpo: massimo 10000 misurazioni.');
+      const ids = new Set();
+      for (const item of state.body) {
+        if (!record(item)) { errors.push('Corpo: misurazione non valida.'); continue; }
+        registerId(item.id, 'Misurazione', ids, errors);
+        if (typeof item.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !isISO(item.date + 'T12:00:00Z')) errors.push('Misurazione: data non valida.');
+        let values = 0;
+        for (const field of ['weightKg','waistCm','chestCm','armCm','thighCm','hipCm']) if (item[field] !== undefined && item[field] !== null) {
+          numberCheck(item[field], `Misurazione, ${field}`, errors, {min:field==='weightKg'?20:1,max:field==='weightKg'?500:300});
+          if (finite(item[field])) values += 1;
+        }
+        if (!values) errors.push('Misurazione: inserisci almeno un valore.');
+        if (item.note !== undefined) stringCheck(item.note, 'Misurazione, note', errors, {empty:true,max:10000});
+      }
+    }
+    const metadataExercises = [...(Array.isArray(state.exercises) ? state.exercises : [])];
+    for (const plan of Array.isArray(state.plans) ? state.plans : []) for (const day of Array.isArray(plan?.days) ? plan.days : []) for (const ex of Array.isArray(day?.exercises) ? day.exercises : []) metadataExercises.push(ex);
+    for (const session of [...(Array.isArray(state.sessions) ? state.sessions : []), ...(state.draft ? [state.draft] : [])]) for (const ex of Array.isArray(session?.exercises) ? session.exercises : []) metadataExercises.push(ex);
+    for (const ex of metadataExercises) {
+      if (!record(ex)) continue;
+      if (ex.catalogId !== undefined) idCheck(ex.catalogId, 'Esercizio, catalogo', errors);
+      if (ex.perSide !== undefined && typeof ex.perSide !== 'boolean') errors.push('Esercizio: indicazione per lato non valida.');
+      for (const field of ['primaryMuscles','secondaryMuscles','equipment','alternatives','instructions']) if (ex[field] !== undefined && (!Array.isArray(ex[field]) || ex[field].length > 100 || ex[field].some(value => typeof value !== 'string' || value.length > (field === 'instructions' ? 2000 : 200)))) errors.push(`Esercizio: ${field} non valido.`);
+      for (const field of ['pattern','difficulty','goal','effectiveGoal']) if (ex[field] !== undefined) stringCheck(ex[field], `Esercizio, ${field}`, errors, {empty:true,max:200});
+    }
+    for (const session of [...(Array.isArray(state.sessions) ? state.sessions : []), ...(state.draft ? [state.draft] : [])]) {
+      if (!record(session)) continue;
+      if (session.note !== undefined) stringCheck(session.note, 'Allenamento, note', errors, {empty:true,max:10000});
+      if (session.restUntil !== undefined && session.restUntil !== null && !isISO(session.restUntil)) errors.push('Allenamento: fine recupero non valida.');
+      if (session.clock !== undefined) {
+        const clock = session.clock;
+        if (!record(clock)) errors.push('Allenamento: cronometro non valido.');
+        else {
+          numberCheck(clock.accumulatedMs, 'Cronometro, durata', errors, {min:0,max:Number.MAX_SAFE_INTEGER});
+          for (const field of ['runningSince','stoppedAt']) if (clock[field] !== null && !isISO(clock[field])) errors.push(`Cronometro: ${field} non valido.`);
+          if (clock.runningSince !== null && clock.stoppedAt !== null) errors.push('Cronometro: non può essere in corso e terminato insieme.');
+          if (session.status !== 'draft' && clock.runningSince !== null) errors.push('Cronometro: una seduta archiviata deve essere ferma.');
+          if (isISO(clock.runningSince) && isISO(session.startedAt) && Date.parse(clock.runningSince) < Date.parse(session.startedAt)) errors.push('Cronometro: ripresa precedente all’inizio della seduta.');
+          if (isISO(clock.stoppedAt) && isISO(session.startedAt) && Date.parse(clock.stoppedAt) < Date.parse(session.startedAt)) errors.push('Cronometro: arresto precedente all’inizio della seduta.');
+        }
+      }
+      for (const ex of Array.isArray(session.exercises) ? session.exercises : []) if (record(ex) && ex.skipped !== undefined && typeof ex.skipped !== 'boolean') errors.push('Esercizio: indicazione saltato non valida.');
+    }
+  }
+
   function validateState(state) {
     const errors = [];
     if (!record(state)) return ['Archivio: struttura non valida.'];
-    if (![1, 2].includes(state.version)) errors.push('Archivio: versione non supportata (sono ammesse le versioni 1 e 2).');
+    if (![1, 2, 3].includes(state.version)) errors.push('Archivio: versione non supportata (sono ammesse le versioni 1, 2 e 3).');
     if (typeof state.demo !== 'boolean') errors.push('Archivio: il flag demo deve essere vero o falso.');
     if (!record(state.profile)) errors.push('Archivio: profilo non valido.');
     else {
@@ -357,7 +420,8 @@ export const PassoCore = (() => {
       validateSession(state.draft, 'Sessione in corso', errors, sessionIds);
       if (record(state.draft) && state.draft.status !== 'draft') errors.push('Sessione in corso: lo stato deve essere draft.');
     }
-    if (state.version === 2) errors.push(...validateRegistry(state));
+    if ([2, 3].includes(state.version)) errors.push(...validateRegistry(state));
+    if (state.version === 3) validateV3(state, errors);
     return errors;
   }
 

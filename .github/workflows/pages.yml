@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: read
       pages: read
+      actions: read
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,6 +32,10 @@ jobs:
           cache: npm
       - name: Check GitHub Pages configuration
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Require successful application and database CI on this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/require-ci.mjs
       - name: Install locked dependencies
         run: npm ci
       - name: Test application behavior
@@ -42,7 +47,9 @@ jobs:
           PUBLIC_SUPABASE_URL: ${{ vars.PUBLIC_SUPABASE_URL }}
           PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
           PUBLIC_APP_URL: ${{ vars.PUBLIC_APP_URL }}
-        run: npm run build
+        run: |
+          node --input-type=module -e "import { publicConfig } from './scripts/lib.mjs'; const c = await publicConfig(); if (!c.supabaseUrl || !c.supabasePublishableKey || !c.appUrl) throw new Error('Imposta PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_PUBLISHABLE_KEY e PUBLIC_APP_URL nelle Variables del repository.');"
+          npm run build
       - name: Upload the static site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

@@ -11,7 +11,8 @@ const signature = ex => JSON.stringify([ex?.variant, ex?.mode, ex?.unit]);
 const sameSignature = (a, b) => signature(a) === signature(b);
 const ownership = (key, ex) => JSON.stringify([key, ex?.variant, ex?.mode, ex?.unit]);
 const prescribed = ex => Object.fromEntries(TARGET_FIELDS.map(field => [field, ex?.[field] ?? null]));
-const definition = ex => Object.fromEntries(FIELDS.map(field => [field, ex?.[field]]));
+const OPTIONAL_FIELDS = ['catalogId', 'primaryMuscles', 'secondaryMuscles', 'pattern', 'equipment', 'difficulty', 'instructions', 'alternatives', 'perSide', 'goal', 'effectiveGoal', 'targetRPE'];
+const definition = ex => ({ ...Object.fromEntries(FIELDS.map(field => [field, ex?.[field]])), ...Object.fromEntries(OPTIONAL_FIELDS.filter(field => ex?.[field] !== undefined).map(field => [field, copy(ex[field])])) });
 const dateOf = session => session.endedAt || session.startedAt || null;
 
 function occurrences(state) {
@@ -36,6 +37,7 @@ function definitionErrors(ex, label) {
     if (!finite(ex[field]) || ex[field] < min || ex[field] > max || (integer && !Number.isInteger(ex[field]))) errors.push(`${label}: ${field} fuori intervallo.`);
   if (finite(ex.min) && finite(ex.max) && ex.min > ex.max) errors.push(`${label}: minimo superiore al massimo.`);
   if (ex.load !== null && (!finite(ex.load) || ex.load < 0 || ex.load > 2000)) errors.push(`${label}: carico non valido.`);
+  if (ex.targetRPE != null && (!finite(ex.targetRPE) || ex.targetRPE < 0 || ex.targetRPE > 10)) errors.push(`${label}: RPE obiettivo non valido.`);
   const units = { weight: ['kg-total', 'kg-each'], assist: ['kg-total', 'kg-each'], body: ['body'], time: ['sec'] };
   if (typeof ex.mode !== 'string' || !Object.hasOwn(units, ex.mode) || !units[ex.mode].includes(ex.unit)) errors.push(`${label}: modalità e unità non compatibili.`);
   if (!Array.isArray(ex.aliases) || ex.aliases.length < 1 || ex.aliases.length > 100) errors.push(`${label}: sono richiesti da 1 a 100 alias.`);
@@ -51,7 +53,7 @@ function definitionErrors(ex, label) {
 export function validateRegistry(state) {
   if (!record(state)) return ['Archivio: struttura non valida.'];
   if (state.version === 1) return [];
-  if (state.version !== 2) return ['Archivio: versione non supportata dal registro esercizi.'];
+  if (![2, 3].includes(state.version)) return ['Archivio: versione non supportata dal registro esercizi.'];
   if (!Array.isArray(state.exercises)) return ['Registro esercizi: elenco mancante.'];
   const errors = [], ids = new Set(), owners = new Map();
   if (state.exercises.length > 1000) errors.push('Registro esercizi: massimo 1000 definizioni.');
@@ -89,9 +91,9 @@ function stableId(ex, taken) {
 
 /** v1 -> v2 only adds the registry and version; original snapshots are preserved. */
 export function migrateState(state) {
-  if (!record(state) || ![1, 2].includes(state.version) || !Array.isArray(state.plans) || !Array.isArray(state.sessions))
+  if (!record(state) || ![1, 2, 3].includes(state.version) || !Array.isArray(state.plans) || !Array.isArray(state.sessions))
     fail('Archivio non migrabile: verifica versione, schede e sedute.');
-  if (state.version === 2) return copy(assertRegistry(state));
+  if ([2, 3].includes(state.version)) return copy(assertRegistry(state));
   if (state.exercises !== undefined && (!Array.isArray(state.exercises) || state.exercises.length))
     fail('L’archivio v1 contiene già un registro non riconosciuto; nessun dato è stato sostituito.');
   const result = copy(state), ids = new Set(), seen = new Set();

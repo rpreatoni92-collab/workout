@@ -2,8 +2,9 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve, dirname, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT, filesIn, inside } from './lib.mjs';
+import { verifyDatabaseFiles } from './check-database.mjs';
 
-const issues = [];
+const issues = (await verifyDatabaseFiles(ROOT)).issues;
 const files = [...await filesIn(resolve(ROOT, 'src')), ...await filesIn(resolve(ROOT, 'scripts')),
   ...await filesIn(resolve(ROOT, 'public')), resolve(ROOT, 'config.js')];
 let count = 0;
