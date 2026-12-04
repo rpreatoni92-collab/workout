@@ -8,12 +8,15 @@ const home = new URL('./index.html', self.registration.scope).href;
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(urls)));
-  // No skipWaiting: a running session keeps its current application version.
+  // A running session keeps its release until explicit in-app activation.
+});
+self.addEventListener('message', event => {
+  if (event.data?.type === 'IRONVALE_ACTIVATE') event.waitUntil(self.skipWaiting());
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
     .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-    .map(key => caches.delete(key)))));
+    .map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', event => {
   const request = event.request;

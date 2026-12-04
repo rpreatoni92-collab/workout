@@ -4,7 +4,17 @@ import { Script } from 'node:vm';
 import { ROOT, inside } from './lib.mjs';
 
 // Local, explicit dependency order. Each module keeps its own lexical scope.
-const paths = ['src/domain/exercises.js', 'src/domain/progression.js', 'src/app.js', 'src/services/actions.js'];
+// The standalone boots the same application/profile coordinator. Only cloud
+// transport and public configuration are replaced, within this generated file.
+const stubs = new Map([
+  ['config.js', "const config = Object.freeze({ supabaseUrl: '', supabasePublishableKey: '', appUrl: '', sdkUrl: '' });\nexport default config;"],
+  ['src/services/club.js', "export async function createClubGateway() { throw new Error('Questa copia è locale. Apri il sito pubblicato per collegare il gruppo.'); }"]
+]);
+const paths = ['config.js', 'src/services/club.js',
+  'src/domain/exercises.js', 'src/domain/progression.js', 'src/domain/analytics.js', 'src/domain/training.js',
+  'src/domain/catalog.js', 'src/domain/generator.js', 'src/ui/primitives.js', 'src/ui/experience.js',
+  'src/app.js', 'src/services/actions.js', 'src/services/profiles.js', 'src/services/sync.js',
+  'src/services/updates.js', 'src/main.js'];
 const styles = ['src/styles/app.css', 'src/styles/theme.css', 'src/styles/ironvale.css'];
 const assetTypes = { 'icons/icon.svg': 'image/svg+xml', 'icons/mark.svg': 'image/svg+xml', 'icons/apple-touch-icon.png': 'image/png' };
 const assetUris = new Map();
@@ -26,7 +36,13 @@ function namedBindings(text, label) {
 }
 const parts = [], available = new Map();
 for (const path of paths) {
-  let source = await readFile(resolve(ROOT, path), 'utf8');
+  let source = stubs.has(path) ? stubs.get(path) : await readFile(resolve(ROOT, path), 'utf8');
+  if (path === 'src/main.js') {
+    const startup = /if \(typeof document !== 'undefined' && typeof window !== 'undefined'\) boot\(\);/;
+    if (!startup.test(source)) throw new Error('Avvio automatico main.js non riconosciuto: aggiorna esplicitamente il bundler.');
+    // A standalone has no companion sw.js, even if somebody serves it over HTTP.
+    source = source.replace(startup, "if (typeof document !== 'undefined' && typeof window !== 'undefined') boot({ navigator: null });");
+  }
   source = source.replace(/^[\t ]*import[\t ]+(.+?)[\t ]+from[\t ]+(['"])([^'"]+)\2[\t ]*;?[\t ]*$/gm, (_, clause, quote, specifier) => {
     const target = resolve(dirname(resolve(ROOT, path)), specifier);
     const dependency = relative(ROOT, target).split(sep).join('/');
@@ -72,7 +88,7 @@ for (const path of paths) {
   const result = [...exported].map(([name, local]) => `${JSON.stringify(name)}: ${local}`).join(', ');
   parts.push(`// ${path}\n__modules[${JSON.stringify(path)}] = (() => {\n${inlineAssets(source)}\nreturn Object.freeze({ ${result} });\n})();`);
 }
-const code = `(() => {\n'use strict';\nconst __modules = Object.create(null);\n${parts.join('\n\n')}\nconst { createApp } = __modules['src/app.js'];\nconst { bindActions } = __modules['src/services/actions.js'];\nconst app = createApp({ cloudEnabled: false });\nbindActions(document, app);\napp.init();\n})();`;
+const code = `(() => {\n'use strict';\nconst __modules = Object.create(null);\n${parts.join('\n\n')}\n})();`;
 new Script(code, { filename: 'ironvale-standalone.js' }); // Parse only: browser code is not executed here.
 let html = await readFile(resolve(ROOT, 'index.html'), 'utf8');
 for (const path of styles) {
@@ -92,4 +108,4 @@ if (/<(?:script|link|img)\b[^>]*\b(?:src|href)=["'](?!data:|#)/i.test(html)) thr
 const directory = resolve(ROOT, 'exports');
 await mkdir(directory, { recursive: true });
 await writeFile(resolve(directory, 'ironvale.html'), html);
-console.log(`Standalone pronta: exports/ironvale.html (${Buffer.byteLength(html)} byte). Modalità locale, senza autenticazione o SDK esterni.`);
+console.log(`Standalone pronta: exports/ironvale.html (${Buffer.byteLength(html)} byte). Stessa app con quattro profili locali; nessun SDK o service worker esterno.`);

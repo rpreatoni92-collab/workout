@@ -1,3 +1,5 @@
+> **Documento storico.** Questa revisione riguarda il motore precedente ed è conservata per tracciabilità. Le regole correnti di IRONVALE 2.0 sono in [SCIENCE-FINAL.md](SCIENCE-FINAL.md) e nei moduli `training.js` e `analytics.js`.
+
 # Revisione del motore delle progressioni
 
 Data: **30 novembre 2026**. File esaminato: `/workspace/scratch/60dcacf86cff/core.js`. SHA-256 dello snapshot: `33bd070312916f3f9004ef30f715dab7cbdb11622d217437228f00522dbb2e29`.

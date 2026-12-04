@@ -1,99 +1,61 @@
-# Verifica del progetto
+# Verifica di IRONVALE 2.0
 
-Per aggiornare il sito esistente senza installare strumenti locali, seguire [AGGIORNAMENTO.md](AGGIORNAMENTO.md): i controlli applicativi e database vengono eseguiti da GitHub Actions. I comandi qui sotto servono anche a chi mantiene il progetto in un ambiente di sviluppo.
+I risultati e i conteggi finali effettivamente osservati sono in **[VALIDATION.md](VALIDATION.md)**. Questo documento descrive le verifiche e il loro ambito; non afferma che la presenza di un test equivalga al suo superamento sul backend ospitato o su iPhone.
 
-## Controllo locale riproducibile
+## Verifica dal browser
 
-Usare Node.js 24 dalla radice del repository:
+Per il proprietario dell'app non serve installare strumenti sul PC. Dopo aver caricato l'intero pacchetto, aprire **Actions → CI** nel [repository](https://github.com/rpreatoni92-collab/workout/actions) e controllare l'esecuzione relativa all'ultimo commit completo.
+
+Devono riuscire entrambi i job:
+
+| Job | Verifica |
+|---|---|
+| **Application tests and build** | Test Node, controlli statici, completezza del pacchetto database e build del frontend. |
+| **Database isolation and revision checks** | Preflight, avvio di Supabase isolato, applicazione di tutte le migrazioni e del seed, esecuzione dei test pgTAP. |
+
+Il workflow **Publish GitHub Pages** verifica automaticamente, tramite l’API GitHub Actions, che entrambi i job siano riusciti sullo stesso commit e branch. Se la CI è incompleta, fallita o non verificabile, interrompe la pubblicazione. Ripete test e build del frontend, ma non riesegue PostgreSQL. Attendere quindi la CI completa prima di avviarlo. In caso di errore, aprire il passaggio fallito e leggere il messaggio precedente a `Process completed with exit code 1`: quel codice, da solo, non identifica la causa. I workflow effettivi sono in [ci.yml](../.github/workflows/ci.yml) e [pages.yml](../.github/workflows/pages.yml).
+
+## Copertura automatica
+
+| Area | Casi verificati |
+|---|---|
+| Registro e migrazione | Archivi v1/v2/v3, alias, riferimenti fra schede, varianti/unità distinte, storia e copie non leggibili conservate. |
+| Catalogo e generatore | Copertura dei gruppi, disponibilità degli attrezzi, proposte e alternative, obiettivi e validità dei piani prodotti. |
+| Allenamento | Timestamp, pausa/ripresa, arresto all'ultima serie, risultati RPE, serie aggiunte/corrette, lavoro parziale e progressioni. |
+| Analisi e corpo | Protocolli confrontabili, dati parziali/misti, crescita media, segnali descrittivi, pesate e medie su giorni di calendario. |
+| Flussi UI | Creazione manuale e generata, salvataggio, ripristino, seduta libera, aggiornamento dello storico e rotazione della principale. |
+| Profili e cloud | Cache separate, profilo ricordato, sessione tecnica, inviti, risposte tardive, errori, revisioni e conflitti. |
+| Aggiornamenti | Rilevamento del worker, richiesta esplicita di attivazione, protezione del lavoro in corso e conservazione dei dati. |
+| Pubblicazione | Controllo CI del commit corrente, presenza ed esito dei due job, gestione di esecuzioni ancora in corso o API non accessibile; servizi GitHub simulati nei test. |
+| Pacchetto | Mancanza delle vecchie migrazioni, seed incompleto, riferimenti JSON Schema non risolti e configurazione locale errata. |
+
+I test UI utilizzano un DOM minimo: eseguono le funzioni dell'app, ma non simulano fedelmente tastiera iOS, impaginazione, Safari o il ciclo completo del service worker di un browser reale. I gateway sono verificati anche con servizi iniettati: questi test non configurano il progetto Supabase dell'utente.
+
+La suite database include i test storici e [trusted_profiles.test.sql](../supabase/tests/database/trusted_profiles.test.sql). Le transazioni dei test terminano con `ROLLBACK`; utenti e risultati sintetici non sono dati di allenamento reali. I controlli SQL comprendono isolamento fra gruppi, accesso fra telefoni autorizzati, inviti, revisioni e validazione del formato v3.
+
+## Verifica sul sito pubblicato
+
+Dopo CI e pubblicazione, il controllo finale richiede l'app effettiva:
+
+1. Aprire il profilo sull'iPhone, chiudere e riaprire: deve ritrovare quello selezionato.
+2. Creare o modificare una scheda e verificare che un esercizio salvato sia disponibile in **Schede → I miei esercizi**.
+3. Avviare una seduta, inserire una serie, bloccare e sbloccare il telefono: risultati e tempo trascorso devono restare coerenti. Verificare anche la pausa esplicita.
+4. Concludere una seduta e controllare storico, riepilogo e grafico; una seduta «Allenami oggi» deve lasciare invariata la rotazione della principale.
+5. Collegare un altro telefono con il codice e scegliere il profilo previsto. La sincronizzazione deve risultare completata; un altro gruppo non deve vedere questi archivi.
+6. Provare una modifica offline e il successivo invio quando torna la rete. Prima di esperimenti di ripristino conservare un backup esportato.
+
+Questi controlli sul dispositivo e sul progetto ospitato non sono stati sostituiti dai test Node. Vedere [PROFILI-E-RECUPERO.md](PROFILI-E-RECUPERO.md) per collegamento e recupero.
+
+## Comandi per chi sviluppa
+
+Sono facoltativi per il proprietario che usa GitHub dal browser. Richiedono Node.js 24:
 
 ```sh
 npm ci
-npm run check
 npm test
+npm run check
+npm run check:database
 npm run build
 ```
 
-Il progetto usa moduli ESM e strumenti Node senza dipendenze npm di produzione o di sviluppo. Il lockfile è parte del repository. `npm test` esegue i test con il runner integrato in Node; non richiede un account Supabase, non invia email e non legge credenziali personali. Il build produce i file statici destinati alla pubblicazione. Il client Supabase viene caricato dall'app solo quando il collegamento cloud è configurato: il build locale non dimostra che il CDN, il servizio Auth o il progetto remoto siano raggiungibili.
-
-## Cosa verificano i test
-
-| Area | Verifica |
-| --- | --- |
-| Motore delle progressioni | Rotazione dei giorni, ultime esposizioni dello stesso esercizio, varianti e unità, dati mancanti, risultati parziali, margine e tecnica dichiarati, limiti del carico e integrità dello storico. |
-| Regole temporali | Date future, storico troppo vecchio, cambio del recupero e andamento delle prestazioni. L'orario di riferimento viene fissato nei test per evitare dipendenze dalla data del computer. |
-| Flussi dell'app | Creazione libera di schede, giorni ed esercizi; copia; scelta della principale; persistenza; ripresa e conclusione della seduta; allenamento libero; aggiornamento volontario dei carichi di riferimento. |
-| Registro personale v2 | Migrazione degli archivi v1, definizioni persistenti, alias e collegamenti espliciti, identità esatta di variante/modalità/unità, riutilizzo dello stesso esercizio fra schede e conservazione degli snapshot originali. |
-| Ultimo riferimento e pausa | Ultime serie effettivamente confermate, risultati parziali, carichi diversi per serie, date future, pausa oltre la finestra configurata, scelta dei valori prima di una seduta e assenza di serie precompilate come eseguite. |
-| Importazione e contenuti | Validazione dei dati, identificativi sicuri, testo libero reso come testo, importazione da testo/JSON e conferma prima del ripristino di un archivio. |
-| Collegamento cloud | Chiamate al client iniettato, autenticazione, gestione degli errori, lettura dello stato e salvataggio con revisione attesa. I test usano un provider simulato. |
-| Sincronizzazione | Cache separata per utente, v1 da cache/cloud migrato in v2 dopo validazione, modifiche pendenti offline, revisione conservata, rifiuto di migrazioni non valide, salvataggi concorrenti e risoluzione esplicita dei conflitti. |
-| Avvio e cambio account | Avvio locale senza caricare il client cloud, archivio ospite importato solo su richiesta, rimozione immediata della vista dell'account precedente, risposte Auth tardive, primo accesso offline senza cache e recupero delle modifiche dopo una nuova autenticazione. |
-| Azioni dell'interfaccia | Eventi delegati alle sole funzioni dichiarate, testo libero trattato come valore, tipi numerici e checkbox, controlli disabilitati e rimozione degli eventi. |
-
-I test dell'app riusano le funzioni reali con un DOM minimo e una memoria locale controllata. Verificano stato, azioni e markup; non sono prove del layout in Safari, di VoiceOver o del comportamento reale della tastiera iOS. I test del gateway e del coordinatore di sincronizzazione non sostituiscono i test SQL delle policy.
-
-## Database e isolamento tra utenti
-
-La suite SQL si trova in `supabase/tests/database/` e usa pgTAP. Eseguirla con Docker disponibile e Supabase CLI **3.4.0**, in un ambiente locale destinato ai test:
-
-| File | Asserzioni predisposte |
-| --- | ---: |
-| [`user_state.test.sql`](../supabase/tests/database/user_state.test.sql) | 86 |
-| [`exercise_library.test.sql`](../supabase/tests/database/exercise_library.test.sql) | 66 |
-| Totale | **152** |
-
-Il numero deriva dai piani dichiarati nei due file SQL. Le 152 asserzioni non risultano eseguite nell'ambiente di preparazione, privo dello stack database; un esito positivo richiede il job database GitHub o uno stack locale funzionante.
-
-```sh
-supabase start
-supabase test db
-supabase stop --no-backup
-```
-
-Lo stack locale comprende i prerequisiti Auth utilizzati dalle migrazioni e dai test. Questi comandi non richiedono di collegare il repository a un progetto Supabase ospitato. Le fixture della suite sono sintetiche; non usare un database di produzione come destinazione dei test.
-
-La suite verifica utenti distinti, chiamante senza autenticazione, account Auth anonimo, scrittura diretta non concessa, controllo dell'identità da parte del server, validazione dello stato e confronto atomico della revisione. Il salvataggio attraverso `save_user_state` deve respingere una revisione superata, senza sostituire i dati già accettati.
-
-La suite aggiuntiva verifica il documento v2, i limiti del registro e degli alias, l'unicità esatta dell'identità e la risoluzione di ogni esercizio usato in schede, sedute e bozza. Copre anche compatibilità con v1, isolamento fra utenti e invarianti del salvataggio revisionato. Entrambe le migrazioni devono essere applicate nello stack di test.
-
-L'archivio cloud della versione iniziale è uno snapshot revisionato. Un ripristino o una sostituzione esplicita può cambiarne il contenuto: il database non è un registro immutabile degli allenamenti. Consultare [DATABASE.md](DATABASE.md) per il contratto esatto e le migrazioni.
-
-## GitHub Actions
-
-Il workflow [ci.yml](../.github/workflows/ci.yml) separa due controlli:
-
-1. **Application tests and build** esegue `npm ci`, `npm run check`, `npm test` e `npm run build` su Node.js 24. Il controllo statico verifica sintassi, import locali, riferimenti alle risorse, HTML e manifest.
-2. **Database isolation and revision checks** avvia uno stack Supabase temporaneo, esegue la suite pgTAP e lo arresta anche quando un passaggio fallisce.
-
-I job usano runner Ubuntu 24.04, permessi GitHub `contents: read` e non hanno bisogno delle chiavi del progetto di produzione. Le azioni sono fissate a commit verificati nelle release ufficiali:
-
-| Azione | Release | Commit |
-| --- | --- | --- |
-| `actions/checkout` | 7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
-| `actions/setup-node` | 7.1.0 | `949feb2413d6458794dcd2491c4babbbce0c15c1` |
-| `supabase/setup-cli` | 3.2.0 | `689adcfb80d947100a1eab127289b97d1fb07b13` |
-
-La presenza del workflow nel repository non equivale a un'esecuzione riuscita: verificare entrambi i job sul commit da pubblicare. Una futura modifica delle dipendenze o delle versioni richiede un nuovo `npm ci` e un nuovo passaggio dei controlli. La CI crea un database temporaneo; non applica le migrazioni al progetto Supabase ospitato e non esegue il deploy Pages. Questi passaggi sono distinti nella [guida operativa](AGGIORNAMENTO.md).
-
-## Prova dell'integrazione prima dell'uso reale
-
-Su un progetto Supabase di prova configurato secondo il README:
-
-1. Aprire l'app con due account di test distinti. Verificare che ciascuno recuperi esclusivamente le proprie schede, sedute e preferenze.
-2. Completare registrazione, eventuale conferma email, accesso, uscita e recupero password. Verificare gli URL di ritorno configurati nel servizio Auth.
-3. Con lo stesso account in due finestre, modificare da entrambe a partire dalla stessa revisione. Dopo il primo salvataggio, verificare che il secondo mostri il conflitto e conservi le modifiche locali.
-4. Modificare una scheda durante una disconnessione; ripristinare la rete e verificare il comportamento delle modifiche pendenti. Provare anche l'uscita dall'account quando esiste lavoro non sincronizzato.
-5. Su Safari per iPhone, controllare inserimento dei carichi, tastiera, pannelli modali, barra inferiore, sospensione e ripresa di una seduta. Verificare almeno le larghezze 375, 390 e 430 px e un nome di esercizio lungo.
-6. Caricare una copia di un archivio v1 e verificare schede, sedute e registro personale v2. Riutilizzare un esercizio in una seconda scheda e controllare che il riferimento mostri la sua ultima esecuzione reale; verificare anche la scelta dopo una pausa e la separazione fra varianti o unità diverse.
-
-Queste prove richiedono i servizi e i dispositivi reali; non vanno dichiarate completate sulla base dei soli mock o del build statico.
-
-## Fonti tecniche
-
-- [Runner di test integrato in Node.js](https://nodejs.org/api/test.html).
-- [Supabase: panoramica dei test, pgTAP e integrazione continua](https://supabase.com/docs/guides/local-development/testing/overview).
-- [Supabase CLI 3.4.0: release ufficiale](https://github.com/supabase/cli/releases/tag/v3.4.0).
-- [Checkout 7.0.1: commit della release](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1).
-- [Setup Node 7.1.0: commit della release](https://github.com/actions/setup-node/commit/949feb2413d6458794dcd2491c4babbbce0c15c1).
-- [Setup Supabase CLI 3.2.0: commit della release](https://github.com/supabase/setup-cli/commit/689adcfb80d947100a1eab127289b97d1fb07b13).
-- [GitHub: permessi dei workflow e riferimenti alle azioni](https://docs.github.com/en/actions/reference/security/secure-use).
+Con uno stack Supabase di sviluppo disponibile, usare `supabase start` e `supabase test db`. Il file [config.toml](../supabase/config.toml) riguarda soltanto l'ambiente locale/CI: non attiva Anonymous Sign-Ins nel progetto ospitato. La preparazione locale senza PostgreSQL non consente di dichiarare superata la suite pgTAP.

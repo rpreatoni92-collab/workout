@@ -1,65 +1,43 @@
-# Sicurezza e limiti operativi
+# Accesso e integrità dei dati — IRONVALE 2.0
 
-Questo documento descrive i controlli presenti nel codice e le verifiche ancora necessarie sul servizio reale. Non costituisce una certificazione, un audit indipendente o una garanzia che la configurazione di un progetto ospitato sia corretta. Le verifiche automatiche disponibili sono riepilogate in [TESTING.md](TESTING.md).
+## Confine di accesso del gruppo
 
-## 1. Confini di accesso
+Un dispositivo autorizzato può selezionare tutti e quattro i profili del suo gruppo. È una scelta deliberata per poche persone fidate: gli avatar mantengono archivi distinti, ma non sono separati da password individuali. Un visitatore del sito o un dispositivo appartenente a un altro gruppo non riceve accesso conoscendo il nome o l'UUID di un profilo.
 
-| Rischio | Controllo implementato | Limite da considerare |
-| --- | --- | --- |
-| Un account legge il documento di un altro | RLS su `user_state` con proprietario derivato dall'identità Auth | Verificare la migrazione e le policy nel progetto realmente pubblicato |
-| Il client dichiara un proprietario arbitrario | La RPC non accetta `user_id`; il server usa `auth.uid()` | Chi amministra il database dispone di privilegi diversi dal client |
-| Scrittura diretta che aggira validazione o revisione | Permessi diretti di mutazione revocati; unica RPC autorizzata | Non aggiungere in seguito grant o endpoint che scavalchino questo contratto |
-| Accesso senza account o tramite Auth anonimo | Grants, policy restrittiva e verifica dell'utente reale nella RPC | Gli account Auth anonimi usano comunque il ruolo `authenticated`: il solo nome del ruolo non basta |
-| Sovrascrittura da un dispositivo rimasto indietro | Aggiornamento atomico condizionato alla revisione attesa | Il conflitto richiede scelta dell'utente; non esiste un merge automatico |
-| Importazione di dati fuori formato | Validazione nel dominio e validazione strutturale/semantica nel database | La validità dei dati non certifica che una scheda sia adatta alla persona |
+La sessione tecnica usa Supabase Auth; anche un utente Auth anonimo assume il ruolo database `authenticated`. Le nuove RPC verificano quindi l'appartenenza al gruppo, oltre all'identità. Le vecchie politiche di `user_state`, riservate agli account permanenti, restano invariate. Fonti: [Supabase — Anonymous sign-ins](https://supabase.com/docs/guides/auth/auth-anonymous), [migrazione del rilascio](../supabase/migrations/20261203000000_trusted_profiles.sql).
 
-Implementazione: [migrazione SQL](../supabase/migrations/20261130000000_user_state.sql), [motore di validazione](../src/domain/progression.js), [coordinatore di sincronizzazione](../src/services/sync.js). Motivazione delle policy: [Supabase — Row Level Security](https://supabase.com/docs/guides/database/postgres/row-level-security), [Anonymous Sign-Ins](https://supabase.com/docs/guides/auth/auth-anonymous).
+## Collegamento dei telefoni
 
-`passo_private` contiene gli helper privilegiati e non deve essere esposto dalla Data API. Le funzioni privilegiate usano uno `search_path` vuoto e riferimenti qualificati. La funzione pubblica conserva un'interfaccia limitata al documento e alla revisione. Vedere [DATABASE.md](DATABASE.md) e [Supabase — Database functions](https://supabase.com/docs/guides/database/functions).
+Il codice di invito contiene 160 bit casuali, scade dopo venti minuti ed è monouso. Il database conserva il digest SHA-256 e ne consuma la riga nella stessa transazione che autorizza il nuovo dispositivo. Un nuovo codice invalida quello precedente non usato, generato dallo stesso dispositivo.
 
-## 2. Cache sul dispositivo e logout
+La scelta di un avatar non cambia la sessione Auth. La separazione fra gruppo, dispositivo e profilo è implementata in [`club.js`](../src/services/club.js) e [`main.js`](../src/main.js). Nessun endpoint pubblico consente di reclamare un vecchio account indicando soltanto email o identificativo.
 
-L'app conserva nel browser nomi di schede ed esercizi, risultati, carichi, note e gli indicatori compilati durante una seduta. Supabase Auth gestisce separatamente l'identità e la sessione; il client usa uno storage persistente per poter mantenere l'accesso.
+## Database e revisioni
 
-**Il logout non elimina le cache degli account.** Le modifiche non sincronizzate restano disponibili per evitare perdita di lavoro. L'interfaccia torna all'archivio ospite, ma i byte dell'account restano nello storage del sito. Anche le copie già sincronizzate possono restare sul dispositivo. Non sono cifrate dall'app e non sono protette da una password separata.
+RLS è abilitata sulle nuove tabelle. I client non possono scrivere direttamente gli archivi: devono usare le RPC che controllano membership, formato e revisione. Gli helper con privilegi elevati sono nello schema privato, con `search_path` fissato e riferimenti qualificati. Il catalogo pubblico contiene definizioni di esercizi, non registrazioni personali. Questi controlli seguono la distinzione fra grants, RLS e verifica di autorizzazione descritta da [Supabase](https://supabase.com/docs/guides/api/securing-your-api).
 
-Questa versione **non implementa cifratura end-to-end**. La separazione per `userId` evita mescolamenti nel normale flusso dell'app; non difende i dati locali da chi accede al browser, dagli strumenti di sviluppo, da estensioni con accesso sufficiente o da codice eseguito sulla stessa origine.
+Il controllo di revisione protegge dalle sovrascritture concorrenti, ma non conserva automaticamente tutte le precedenti versioni dello snapshot. Una copia locale in conflitto resta esportabile; il caricamento remoto deve essere scelto esplicitamente. Dettagli: [DATABASE-FINAL.md](DATABASE-FINAL.md).
 
-Per rimuovere una copia dal dispositivo occorre usare le funzioni del browser per cancellare i dati del sito. **Prima esportare le modifiche ancora in attesa**: cancellare lo storage rimuove anche copie non presenti sul server e può coinvolgere l'archivio ospite, altre cache di account e la sessione Auth. Le esportazioni JSON contengono dati personali leggibili e vanno conservate di conseguenza.
+## Dati sul dispositivo
 
-`localStorage` è associato all'origine, non alla sottocartella del sito. Più progetti pubblicati sotto `https://OWNER.github.io/` condividono quindi il contenitore del browser. Le chiavi attuali di Passo non isolano due installazioni della stessa app su percorsi diversi. Un dominio dedicato evita collisioni fra installazioni e riduce la condivisione dell'origine con altre applicazioni; non trasforma lo storage in un archivio cifrato. Fonte: [MDN — localStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage).
+La cache dei profili e la sessione tecnica risiedono nel browser/PWA. Non è implementata cifratura end-to-end degli archivi locali. Il possesso del dispositivo e l'accesso ai suoi dati restano parte del modello di fiducia.
 
-Il pulsante Esci usa `signOut({ scope: 'local' })`: termina la sessione di questo contesto client, non tutte le sessioni su altri dispositivi. Implementazione: [cloud.js](../src/services/cloud.js). L'app non fornisce una pagina di gestione di tutti i dispositivi o una cancellazione autonoma dell'account.
+Gli errori di lettura non vengono corretti sostituendo silenziosamente i dati originali. Se il salvataggio locale fallisce, l'app lo segnala e consente l'esportazione della copia disponibile. Un aggiornamento della PWA non deve richiedere la cancellazione dei dati Safari.
 
-## 3. Chiavi, Auth e dipendenze esterne
+La cancellazione completa del browser fa perdere la sua identità anonima. I dati già sincronizzati restano recuperabili collegando nuovamente il dispositivo attraverso un altro telefono autorizzato oppure con l'intervento del proprietario del progetto. Dati mai sincronizzati e senza backup non possono essere ricostruiti dal server. Fonte e procedura: [PROFILI-E-RECUPERO.md](PROFILI-E-RECUPERO.md).
 
-`PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY` e `PUBLIC_APP_URL` finiscono nella build e sono pubblici. Una chiave publishable identifica il progetto e non sostituisce l'autorizzazione dell'utente; sono JWT, grant e RLS a delimitare le operazioni. Non inserire nel client chiavi segrete, `service_role`, password database o token di gestione. Le chiavi privilegiate possono aggirare RLS. Fonte: [Supabase — API keys](https://supabase.com/docs/guides/getting-started/api-keys).
+## Configurazione e contenuti
 
-Le password inserite nell'interfaccia vengono passate all'SDK Auth; l'app non le include nello stato delle schede o nelle esportazioni. Registrazione, conferma email e recupero dipendono dalla configurazione del progetto Supabase. Il flusso PKCE richiede il verificatore creato nel browser iniziale; un link aperto su un altro dispositivo o in un altro contesto di storage può non completare il flusso. Fonte: [Supabase — PKCE flow](https://supabase.com/docs/guides/auth/sessions/pkce-flow).
+Il browser riceve soltanto URL e chiave Supabase publishable. Password del database, chiavi `service_role`, `sb_secret` o token amministrativi non appartengono alle variabili `PUBLIC_*` o al repository distribuito. Il build e i gateway rifiutano i formati privilegiati riconoscibili; il controllo non sostituisce la cura nella selezione dei file da caricare. Fonte: [Supabase — API keys](https://supabase.com/docs/guides/getting-started/api-keys).
 
-L'SDK `@supabase/supabase-js` è fissato alla versione **2.119.2** e viene importato da jsDelivr. Non viene scaricato durante `npm ci`, perché è una dipendenza del browser. Non è presente una copia vendorizzata né un controllo SRI per quell'importazione dinamica. Una modifica a versione o provenienza richiede revisione del codice, test e nuova pubblicazione. Il funzionamento del CDN è anche una dipendenza di disponibilità per il cloud; la modalità ospite resta indipendente dall'SDK.
+I testi inseriti dall'utente sono sottoposti a escaping; i comandi UI passano dal gestore delle azioni senza `eval`. Il worker conserva soltanto il contenuto statico previsto dalla build e non archivia le risposte degli endpoint personali. Implementazioni: [`actions.js`](../src/services/actions.js), [`primitives.js`](../src/ui/primitives.js), [`sw.js`](../public/sw.js).
 
-## 4. Browser, contenuti e hosting
+## Controllo della pubblicazione
 
-La build aggiunge una Content Security Policy tramite meta tag: limita script e connessioni alle origini previste, disabilita gli oggetti incorporati e non abilita `eval` o gestori JavaScript inline. Gli stili inline restano ammessi perché il rendering attuale li usa. Le azioni dell'app passano attraverso un parser con metodi ammessi, e il testo utente viene codificato prima di essere inserito nel markup. Questi controlli riducono la superficie di esecuzione; non equivalgono a una prova formale di assenza di XSS. Fonti del progetto: [lib.mjs](../scripts/lib.mjs), [actions.js](../src/services/actions.js), [app.js](../src/app.js).
+Il workflow Pages dispone di `actions: read` per consultare lo stato della CI con l'API GitHub Actions. Richiede il successo dei due job applicazione e database sullo stesso commit e branch; se non riesce a verificarlo si interrompe. Il token del workflow viene usato nel job e non viene inserito nella configurazione dell'app. Vedere [require-ci.mjs](../scripts/require-ci.mjs), [pages.yml](../.github/workflows/pages.yml) e [GitHub — workflow runs API](https://docs.github.com/en/rest/actions/workflow-runs).
 
-Distribuire l'app via HTTPS. La CSP inserita nel documento non configura gli header del provider e non definisce una protezione `frame-ancestors` per l'incorporamento del sito: eventuali restrizioni del framing vanno configurate a livello hosting con header adeguati. GitHub Pages viene usato qui come hosting statico, senza un backend applicativo personalizzato.
+La build Pages richiede inoltre URL Supabase, chiave publishable e URL dell'app. Questo controllo previene una distribuzione involontaria senza cloud; non applica migrazioni al progetto ospitato e non certifica la sua configurazione Auth.
 
-Il server di sviluppo serve soltanto `dist/`, accetta GET/HEAD e controlla i percorsi. La build distribuisce le risorse previste, senza includere file `.env`, test SQL o documentazione operativa. Il service worker conserva soltanto il codice e gli asset statici; non intercetta API, richieste Auth o query string. Queste proprietà sono verificabili in [dev.mjs](../scripts/dev.mjs), [build.mjs](../scripts/build.mjs) e [sw.js](../public/sw.js).
+## Verifiche
 
-## 5. Integrità, backup e cancellazione
-
-I limiti server includono 4 MiB di documento, 100 schede, 14 giorni per scheda, 30 esercizi per giorno o seduta e 2.000 sedute. Il limite del selettore di import locale è distinto da quello del database: un file accettato dal browser può comunque eccedere il limite cloud dopo la serializzazione. In quel caso il server rifiuta il salvataggio; la copia locale va esportata e corretta senza aggirare la validazione. Tutti i limiti sono dettagliati in [DATABASE.md](DATABASE.md).
-
-Il documento conserva gli snapshot delle sedute nel flusso ordinario, ma non è append-only. Un'importazione, un reset o un client autorizzato possono sostituire lo storico. Il numero di revisione impedisce aggiornamenti obsoleti; non consente di recuperare automaticamente una vecchia versione. Esportazioni e backup del progetto vanno verificati con prove di ripristino.
-
-Eliminare un utente tramite una procedura amministrativa autorizzata di Supabase Auth elimina la riga `user_state` per vincolo `ON DELETE CASCADE`. Non elimina automaticamente i file JSON già esportati o le cache conservate nei suoi browser. La rimozione di tutti questi dati richiede azioni distinte sui rispettivi contenitori.
-
-## 6. Verifiche prima del rilascio
-
-La suite SQL controlla isolamento di due utenti, utenti anonimi, proprietario falsificato, permessi, revisione e validazione. Le sue 86 asserzioni sono predisposte ma non eseguite nell'ambiente di preparazione. I test JavaScript dei servizi usano dipendenze simulate, senza contattare Supabase, inviare email o guidare Safari. La documentazione di verifica deve essere aggiornata con i risultati effettivi della CI e dei test sul sito reale, non con il solo numero di test presenti.
-
-Prima di rendere disponibile un progetto cloud, completare [DEPLOYMENT.md](DEPLOYMENT.md) e [TESTING.md](TESTING.md), verificando soprattutto account distinti, conflitti sullo stesso account, recupero password e persistenza dopo logout. La gestione di backup, aggiornamenti, configurazione Auth e accessi amministrativi rimane responsabilità di chi pubblica il servizio.
-
-Per segnalare un problema, fornire commit/build, passaggi riproducibili e dati fittizi sufficienti a ricrearlo. Non allegare token di sessione, chiavi privilegiate o esportazioni personali in un issue pubblico. Il repository non include un servizio di ricezione privato o un indirizzo di contatto preconfigurato.
-
+I test automatici comprendono isolamento del contesto, conflitti, cache non leggibili e inviti. La suite pgTAP verifica grants, RLS e RPC quando viene eseguita sullo stack Supabase della CI. L'esistenza dei test non equivale alla loro esecuzione sul progetto reale: consultare [VALIDATION.md](VALIDATION.md) per gli esiti effettivamente osservati.

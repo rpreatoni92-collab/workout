@@ -1,68 +1,87 @@
-# Aggiornare workout a IRONVALE 1.0 dal browser
+# Aggiornare workout a IRONVALE 2.0 dal browser
 
-Questa guida aggiorna **[rpreatoni92-collab/workout](https://github.com/rpreatoni92-collab/workout)** usando il progetto Supabase già configurato. Si lavora con GitHub e Supabase nel browser, senza installare programmi sul PC.
+> **Consegna recuperata del 4 dicembre:** se stai usando il ramo `ironvale-2-final` già trasferito su GitHub, segui [PUBBLICAZIONE-2.0.md](PUBBLICAZIONE-2.0.md). I passaggi di caricamento ZIP descritti qui sotto riguardano il percorso alternativo tramite archivio.
 
-L'ordine è **backup → Supabase → caricamento del codice → CI → pubblicazione manuale**. Il database deve riconoscere il modello v2 prima che il nuovo client lo salvi; continua ad accettare gli archivi v1.
+Questa procedura riguarda il repository già esistente **[rpreatoni92-collab/workout](https://github.com/rpreatoni92-collab/workout)** e il progetto Supabase già configurato. Si lavora dal browser: non occorre installare applicazioni sul PC.
 
-## File da usare
+L'ordine è **conservare i dati → aggiornare Supabase → caricare il codice completo → controllare la CI → pubblicare**.
 
-| File | Destinazione |
-| --- | --- |
-| `IRONVALE-1.0.0-aggiornamento.zip` | Codice da estrarre e caricare nel repository |
-| `IRONVALE-aggiornamento-Supabase.sql` | Nuova migrazione da eseguire in Supabase |
-| `IRONVALE-1.0.0.html` | Versione locale autonoma, senza account cloud |
+## 1. Conserva i dati già presenti
 
-Per aggiornare il sito usa lo ZIP, non l'HTML autonomo.
+Se l'app attuale contiene schede o allenamenti accessibili, apri **Profilo → Esporta tutti i miei dati** e conserva il backup fuori dal repository. Non cancellare i dati di Safari e non eliminare l'app dalla Home per aggiornare.
 
-## 1. Esporta i dati dell'app
+Se il vecchio account non è più accessibile, non è necessario ricordarne la password per usare i nuovi profili. Per recuperare un vecchio archivio nel database, però, occorre verificare che esista e seguire [PROFILI-E-RECUPERO.md](PROFILI-E-RECUPERO.md). Il nuovo codice non può ricostruire risultati rimasti soltanto su un browser già cancellato.
 
-Apri l'app attuale e seleziona **Profilo → Esporta tutti i dati**. Conserva il JSON scaricato fuori dal repository. Se ci sono modifiche non sincronizzate o un conflitto, usa anche **Esporta copia locale** prima di chiudere quella finestra.
+## 2. Usa i tre file del rilascio
 
-Il backup contiene i tuoi dati personali: non caricarlo insieme al codice su GitHub.
+| File | Uso |
+|---|---|
+| `IRONVALE-2.0.0-completo.zip` | Estrarre e caricare i file del repository. Contiene anche le cartelle e le migrazioni precedenti. |
+| `IRONVALE-2.0.0-AGGIORNA-SUPABASE.sql` | Nuova migrazione dei profili e seed del catalogo per il progetto già alla versione precedente. |
+| `IRONVALE-2.0.0-GUIDA.html` | Guida leggibile nel browser, da tenere accanto durante l'aggiornamento. |
 
-## 2. Aggiorna prima Supabase
+Lo ZIP non va caricato come unico file nel repository. La guida HTML non sostituisce `index.html` dell'app.
 
-1. Apri [Supabase Dashboard](https://supabase.com/dashboard) e seleziona **il progetto già collegato a workout**.
-2. Vai in **SQL Editor → New query**.
-3. Apri l'anteprima testuale di `IRONVALE-aggiornamento-Supabase.sql`, copia tutto il contenuto e incollalo nella query.
-4. Premi **Run** e attendi un esito senza errori. Conserva query e data di esecuzione.
+## 3. Aggiorna Supabase una volta
 
-Il file contiene soltanto la [migrazione aggiuntiva v2](../supabase/migrations/20261202000000_exercise_library.sql). Si esegue **una volta**, dopo la configurazione iniziale già presente. Non ricreare progetto o tabelle. Se appare un errore, compreso «funzione già esistente», conserva il messaggio e verifica l'esito prima di pubblicare: non eliminare oggetti per forzare l'operazione.
+Apri il progetto Supabase già utilizzato. Nel **SQL Editor**, crea una nuova query, incolla il contenuto di `IRONVALE-2.0.0-AGGIORNA-SUPABASE.sql` ed eseguila.
 
-L'esecuzione dal SQL Editor va registrata separatamente da eventuali future distribuzioni tramite CLI. Fonti: [procedura Supabase](https://supabase.com/docs/guides/database/functions), [contratto del database](DATABASE.md).
+Lo script presuppone che le due migrazioni precedenti siano presenti, come nel progetto che pubblica già IRONVALE. Aggiunge le tabelle dei profili e carica il catalogo; non elimina l'archivio precedente. Se segnala la mancanza dello schema o della funzione v2, verifica l'ordine in [DATABASE-FINAL.md](DATABASE-FINAL.md) prima di proseguire.
 
-## 3. Carica i file nella radice di workout
+**Esegui la migrazione una sola volta.** Se il pannello segnala che un oggetto esiste già, non cancellarlo e non riscrivere le vecchie tabelle: controlla se la migrazione è già riuscita. Se è riuscita la migrazione ma non il caricamento del catalogo, si può eseguire separatamente `supabase/seed-catalog.sql`, che è ripetibile.
 
-1. Estrai lo ZIP e apri la cartella che contiene direttamente `index.html`, `package.json`, `src`, `public`, `scripts`, `supabase`, `tests` e `docs`.
-2. Nel repository apri **Code**, seleziona **main** e resta nella pagina principale.
-3. Scegli **Add file → Upload files**.
-4. Trascina **i contenuti della cartella estratta**, comprese le cartelle intere. Mantieni tutte le sottocartelle.
-5. Verifica che il caricamento contenga **`src/domain/exercises.js`**, `src/styles/ironvale.css` e `public/icons/icon.svg`.
-6. Scrivi `Aggiorna a IRONVALE 1.0.0` e conferma con **Commit changes** su `main`, se consentito. Se GitHub richiede una pull request, completa il caricamento su un nuovo branch e uniscilo a `main` dopo i controlli.
+In **Authentication**, abilita **Anonymous Sign-Ins**. È il collegamento tecnico che permette all'app di usare i profili senza email/password. L'impostazione di test contenuta nel repository non modifica automaticamente questo interruttore nel progetto reale. Fonte: [Supabase](https://supabase.com/docs/guides/auth/auth-anonymous).
 
-Lo ZIP di aggiornamento esclude **`config.js` e `.github/workflows/`**: conserva quelli già presenti, insieme alle variabili Actions e agli URL Auth. Non occorre cancellare cartelle prima dell'upload.
+## 4. Carica tutto il codice nella posizione corretta
 
-Non caricare lo ZIP come singolo file, la cartella contenitore o i file interni di `src` separati dalle loro cartelle. Il risultato corretto è **`src/domain/exercises.js`**, con `package.json` e `index.html` nella radice. Fonte: [upload dal browser, GitHub](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository).
+Estrai `IRONVALE-2.0.0-completo.zip`. Apri la pagina principale del repository e usa **Add file → Upload files**. Seleziona il **contenuto** della cartella estratta, così `package.json` e `index.html` rimangono direttamente nella radice di `workout`.
 
-## 4. Attendi entrambi i job CI
+Sostituisci i file corrispondenti e aggiungi quelli nuovi. **Non cancellare `src/styles/app.css`, `src/styles/theme.css` o `src/styles/ironvale.css`: il pacchetto contiene tutti e tre.** Le cartelle caricate mantengono i propri sottopercorsi; non occorre creare a mano ciascuna sottocartella.
 
-Apri **[Actions](https://github.com/rpreatoni92-collab/workout/actions) → CI** e controlla l'ultimo commit su `main`. Devono diventare verdi entrambi:
+Controlla questi percorsi prima di considerare completo il caricamento:
 
-- **Application tests and build**.
+- `src/ui/experience.js` e `src/ui/primitives.js`;
+- `src/services/club.js`, `profiles.js` e `updates.js`;
+- tutte e tre le migrazioni dentro `supabase/migrations/`;
+- `supabase/seed-catalog.sql`;
+- `.github/workflows/ci.yml` e `.github/workflows/pages.yml`.
+
+Se `.github` non viene caricata dal selettore, apri i due workflow già presenti su GitHub, premi la matita **Edit** e sostituisci il testo con quello dei rispettivi file del pacchetto. Non creare una cartella chiamata `github` senza il punto.
+
+GitHub accetta fino a cento file per operazione: se necessario completa il caricamento in più passaggi, mantenendo i percorsi. Attendi poi la CI dell'ultimo commit. Fonte: [GitHub — caricamento di file e cartelle](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository).
+
+Le variabili `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY` e `PUBLIC_APP_URL` già funzionanti restano quelle del progetto; i valori previsti sono riepilogati in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## 5. Controlla entrambe le parti della CI
+
+Apri **Actions → CI** e seleziona l'esecuzione dell'ultimo commit completo. Devono risultare riusciti:
+
+- **Application tests and build**;
 - **Database isolation and revision checks**.
 
-Se hai usato una pull request, controlla il commit in `main` dopo l'unione. Se un job fallisce, apri il primo passaggio rosso prima di pubblicare. La CI usa un database temporaneo: **non applica la migrazione al tuo Supabase**, quindi il punto 2 resta necessario. Fonte: [workflow CI](../.github/workflows/ci.yml).
+Il secondo job usa un database isolato di test: non modifica il tuo Supabase reale. Il primo verifica anche che non manchino le migrazioni iniziali, evitando il problema del precedente caricamento parziale.
 
-## 5. Pubblica allo stesso URL
+Se un job fallisce, apri il passaggio rosso e leggi le righe dell'errore effettivo; «exit code 1» è soltanto il risultato finale. Attendi la CI completa prima di avviare Pages. Il workflow di pubblicazione verifica automaticamente entrambi i job sullo stesso commit e branch e si ferma se non risultano riusciti; un vecchio risultato verde non vale per il nuovo codice.
 
-In **Actions → Publish GitHub Pages**, premi **Run workflow**, seleziona **main** e conferma. Attendi build e deploy verdi, poi apri l'indirizzo dell'ambiente **github-pages**.
+## 6. Pubblica allo stesso indirizzo
 
-Continua a usare l'URL già configurato: quello standard è **https://rpreatoni92-collab.github.io/workout/**. Il repository, le chiavi pubbliche e gli URL Auth restano quelli esistenti. Caricare i file non pubblica automaticamente il sito. Fonti: [workflow Pages](../.github/workflows/pages.yml), [avvio manuale GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+Apri **Actions → Publish GitHub Pages → Run workflow**, seleziona il branch predefinito e avvia. Attendi la conclusione di build e deploy. Il workflow verifica automaticamente la CI del commit scelto; se è ancora in corso, attendi che finisca e riavvia Pages. Non ripete la prova PostgreSQL e non aggiorna il database ospitato. Verifica inoltre che le tre variabili `PUBLIC_*` siano presenti, per evitare una pubblicazione cloud incompleta.
 
-## 6. Verifica i tuoi dati
+L'app resta qui: **[https://rpreatoni92-collab.github.io/workout/](https://rpreatoni92-collab.github.io/workout/)**.
 
-Controlla nome IRONVALE, scheda principale, ultime sedute e **Schede → I miei esercizi**. Apri un esercizio già allenato e verifica carichi, ripetizioni, date e sincronizzazione.
+## 7. Passa dalla vecchia PWA alla nuova
 
-Se appare la vecchia versione, chiudi le schede dell'app e l'eventuale app nella schermata Home, poi riapri online. Conserva i dati del sito: cancellarli può eliminare copie locali non sincronizzate. Se mancano dati, verifica account e URL prima di un ripristino, che sostituisce l'archivio corrente.
+Prima controlla sul sito che il deploy sia terminato. Poi, sull'iPhone:
 
-Questi sono passaggi da eseguire: la consegna non attesta un deploy già effettuato. Risultati e verifiche ancora necessarie: [TESTING.md](TESTING.md) e [VALIDATION.md](VALIDATION.md).
+1. Chiudi la vecchia app dal selettore delle applicazioni e chiudi le schede Safari aperte su `github.io/workout/`.
+2. Riapri lo stesso indirizzo online in Safari e lascia completare il caricamento.
+3. Se compare ancora la vecchia interfaccia, chiudi nuovamente tutte le finestre dell'app e le relative schede, quindi riapri. Il vecchio worker può aver appena scaricato la nuova versione e attendere questa chiusura per attivarla.
+4. Quando compare IRONVALE 2.0, apri o aggiungi l'icona della Home e scegli il tuo profilo nel contesto che userai abitualmente.
+
+Questa procedura non richiede la cancellazione dei dati Safari. Nella nuova app, **Profilo → Controlla aggiornamenti → Aggiorna app** gestisce i rilasci successivi dopo aver salvato il lavoro in corso.
+
+Sul primo telefono crea il gruppo. Sugli altri telefoni scegli **Ho un codice** e usa quello generato dal dispositivo già collegato. Dopo questo collegamento iniziale basta scegliere l'avatar; la scelta viene ricordata.
+
+## Esito e verifiche effettive
+
+Il rilascio comprende le funzionalità richieste e i test descritti in [TESTING.md](TESTING.md). I conteggi e gli esiti osservati sono in [VALIDATION.md](VALIDATION.md). Le prove Node e del formato dati non sostituiscono il job PostgreSQL né la verifica della PWA sul tuo iPhone e sul tuo Supabase reale.
